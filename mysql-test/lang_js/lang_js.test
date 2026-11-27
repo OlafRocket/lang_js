@@ -1,0 +1,32 @@
+--echo #
+--echo # lang_js: the plugins of the library
+--echo #
+
+--replace_regex /\.dll/.so/
+SELECT PLUGIN_NAME, PLUGIN_TYPE, PLUGIN_STATUS, PLUGIN_LIBRARY,
+       PLUGIN_LICENSE, PLUGIN_MATURITY
+FROM INFORMATION_SCHEMA.PLUGINS
+WHERE PLUGIN_LIBRARY LIKE 'lang_js%'
+ORDER BY PLUGIN_TYPE, PLUGIN_NAME;
+
+--echo # Both language plugins have the same version as the daemon plugin
+
+SELECT COUNT(DISTINCT PLUGIN_VERSION) AS versions
+FROM INFORMATION_SCHEMA.PLUGINS
+WHERE PLUGIN_LIBRARY LIKE 'lang_js%';
+
+--echo #
+--echo # Status variables: the engine is linked and answers
+--echo #
+
+SELECT VARIABLE_NAME, VARIABLE_VALUE
+FROM INFORMATION_SCHEMA.GLOBAL_STATUS
+WHERE VARIABLE_NAME = 'LANG_JS_ENGINE';
+
+SELECT VARIABLE_NAME,
+       VARIABLE_VALUE REGEXP '^[0-9]+\\.[0-9]+\\.[0-9]+' AS is_version
+FROM INFORMATION_SCHEMA.GLOBAL_STATUS
+WHERE VARIABLE_NAME = 'LANG_JS_ENGINE_VERSION';
+
+--replace_column 2 #
+SHOW STATUS LIKE 'Lang\_js\_%';

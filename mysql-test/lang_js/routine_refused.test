@@ -1,0 +1,63 @@
+--echo #
+--echo # lang_js: routine bodies are not compiled yet. A definition in the
+--echo # language reaches the plugin and is refused there
+--echo #
+
+--echo # Function, both names of the language, any case
+
+--error ER_NOT_SUPPORTED_YET
+CREATE FUNCTION f1(n INT) RETURNS INT LANGUAGE JAVASCRIPT AS $$ return n * 42; $$;
+
+--error ER_NOT_SUPPORTED_YET
+CREATE FUNCTION f1(n INT) RETURNS INT LANGUAGE JS AS $$ return n * 42; $$;
+
+--error ER_NOT_SUPPORTED_YET
+CREATE FUNCTION f1(n INT) RETURNS INT LANGUAGE javascript AS $$ return n * 42; $$;
+
+--error ER_NOT_SUPPORTED_YET
+CREATE FUNCTION f1(n INT) RETURNS INT LANGUAGE Js AS 'return n * 42;';
+
+--echo # Procedure
+
+--error ER_NOT_SUPPORTED_YET
+CREATE PROCEDURE p1(a INT, b INT, OUT r INT) LANGUAGE JAVASCRIPT AS $$ r = a * b; $$;
+
+--echo # CREATE OR REPLACE and IF NOT EXISTS
+
+--error ER_NOT_SUPPORTED_YET
+CREATE OR REPLACE FUNCTION f1() RETURNS INT LANGUAGE JAVASCRIPT AS $$ return 1; $$;
+
+--error ER_NOT_SUPPORTED_YET
+CREATE FUNCTION IF NOT EXISTS f1() RETURNS INT LANGUAGE JAVASCRIPT AS $$ return 1; $$;
+
+--echo # A body with several lines and with characters that a string
+--echo # literal would need to escape
+
+--error ER_NOT_SUPPORTED_YET
+CREATE FUNCTION f2(s VARCHAR(100)) RETURNS VARCHAR(100)
+  LANGUAGE JAVASCRIPT DETERMINISTIC NO SQL AS $js$
+    const quote = "'";
+    // a comment; with a semicolon
+    return `${quote}${s}\n${quote}`;
+$js$;
+
+--echo # A refused definition leaves no routine
+
+SELECT COUNT(*) FROM mysql.proc WHERE name IN ('f1', 'f2', 'p1');
+SELECT ROUTINE_NAME FROM INFORMATION_SCHEMA.ROUTINES
+WHERE EXTERNAL_LANGUAGE IN ('JAVASCRIPT', 'JS');
+
+--error ER_SP_DOES_NOT_EXIST
+SELECT f1(1);
+
+--echo # A language without a plugin is refused by the server, with a
+--echo # different error
+
+--error ER_PLUGIN_IS_NOT_LOADED
+CREATE FUNCTION f1() RETURNS INT LANGUAGE ECMASCRIPT AS $$ return 1; $$;
+
+--echo # A routine in SQL is not affected
+
+CREATE FUNCTION f1(n INT) RETURNS INT RETURN n * 42;
+SELECT f1(1);
+DROP FUNCTION f1;
