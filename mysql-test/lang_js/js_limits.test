@@ -1,0 +1,109 @@
+--echo #
+--echo # lang_js: time, KILL, stack and memory
+--echo #
+--source include/count_sessions.inc
+
+SELECT @@global.lang_js_max_memory;
+
+CREATE FUNCTION spin(n INT) RETURNS INT LANGUAGE JAVASCRIPT AS
+$$ let i = 0; while (n === 0 || i < n) i++; return i; $$;
+SELECT spin(1000);
+
+--echo #
+--echo # A statement timeout stops a loop
+--echo #
+
+--error ER_STATEMENT_TIMEOUT
+SET STATEMENT max_statement_time = 0.5 FOR SELECT spin(0);
+--echo # The routine works after it
+SELECT spin(10);
+
+--echo #
+--echo # KILL QUERY stops a loop. The session lives on
+--echo #
+
+let $id= `SELECT CONNECTION_ID()`;
+send SELECT spin(0);
+
+connect (con2, localhost, root,,);
+let $wait_condition=
+  SELECT COUNT(*) = 1 FROM INFORMATION_SCHEMA.PROCESSLIST
+  WHERE ID = $id AND INFO LIKE 'SELECT spin(0)%';
+--source include/wait_condition.inc
+--replace_result $id ID
+eval KILL QUERY $id;
+disconnect con2;
+
+connection default;
+--error ER_QUERY_INTERRUPTED
+reap;
+SELECT spin(10);
+
+--echo # The code cannot catch the interruption
+CREATE FUNCTION spin_catch() RETURNS INT LANGUAGE JAVASCRIPT AS
+$$ for (;;) { try { for (;;) ; } catch (e) { } finally { } } $$;
+--error ER_STATEMENT_TIMEOUT
+SET STATEMENT max_statement_time = 0.5 FOR SELECT spin_catch();
+
+--echo #
+--echo # Recursion without an end is an error of the language, not a crash
+--echo #
+
+CREATE FUNCTION deep(n INT) RETURNS INT LANGUAGE JAVASCRIPT AS
+$$ function r(k) { return k === 0 ? 0 : r(k - 1) + 1; } return r(n); $$;
+SELECT deep(20);
+--replace_regex /at line [0-9]+/at line N/
+--error ER_UNKNOWN_ERROR
+SELECT deep(-1);
+SELECT deep(20);
+
+--echo # The same in a subquery and in a routine in SQL, where less stack
+--echo # is left
+DELIMITER |;
+CREATE FUNCTION s_deep(n INT) RETURNS INT
+BEGIN
+  RETURN deep(n);
+END|
+DELIMITER ;|
+SELECT (SELECT s_deep(20));
+--replace_regex /at line [0-9]+/at line N/
+--error ER_UNKNOWN_ERROR
+SELECT (SELECT s_deep(-1));
+
+--echo #
+--echo # Memory: one routine cannot take more than lang_js_max_memory
+--echo #
+
+CREATE FUNCTION hungry() RETURNS INT LANGUAGE JAVASCRIPT AS
+$$ const all = []; for (;;) all.push(new Array(1000).fill(all.length)); $$;
+--replace_regex /at line [0-9]+/at line N/
+--error ER_UNKNOWN_ERROR
+SELECT hungry();
+--echo # The routine works after it
+CREATE FUNCTION modest() RETURNS INT LANGUAGE JAVASCRIPT AS
+$$ return new Array(1000).fill(1).length; $$;
+SELECT modest();
+
+--echo # A routine reads the limit when a session uses it for the first time
+SET GLOBAL lang_js_max_memory = 20000;
+connect (con3, localhost, root,,);
+--echo # The server reports a body that does not compile at the load as a
+--echo # routine that cannot be loaded; the message of the plugin is a warning
+--error ER_SP_PROC_TABLE_CORRUPT
+SELECT modest();
+SHOW WARNINGS;
+SET GLOBAL lang_js_max_memory = 0;
+SELECT modest();
+disconnect con3;
+connection default;
+SELECT modest();
+SET GLOBAL lang_js_max_memory = DEFAULT;
+SELECT @@global.lang_js_max_memory;
+
+DROP FUNCTION spin;
+DROP FUNCTION spin_catch;
+DROP FUNCTION deep;
+DROP FUNCTION s_deep;
+DROP FUNCTION hungry;
+DROP FUNCTION modest;
+--source include/wait_until_count_sessions.inc

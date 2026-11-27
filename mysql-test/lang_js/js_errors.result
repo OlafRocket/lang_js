@@ -1,0 +1,132 @@
+#
+# lang_js: errors at CREATE and at the call
+#
+#
+# A body that does not compile is refused at CREATE, with the line
+# of the body
+#
+CREATE FUNCTION e1(n INT) RETURNS INT LANGUAGE JAVASCRIPT AS $$ return n +; $$;
+ERROR 42000: JavaScript: test.e1: SyntaxError: unexpected token in expression: ';' at line 1
+CREATE FUNCTION e1(n INT) RETURNS INT LANGUAGE JAVASCRIPT AS $$
+  const a = n + 1;
+  const b = a *;
+  return b;
+$$;
+ERROR 42000: JavaScript: test.e1: SyntaxError: unexpected token in expression: ';' at line 3
+CREATE FUNCTION e1(n INT) RETURNS INT LANGUAGE JAVASCRIPT AS $$ return await n; $$;
+ERROR 42000: JavaScript: test.e1: SyntaxError: expecting ';' at line 1
+# Strict mode
+CREATE FUNCTION e1(n INT) RETURNS INT LANGUAGE JAVASCRIPT AS $$ with (Math) { return n; } $$;
+ERROR 42000: JavaScript: test.e1: SyntaxError: invalid keyword: with at line 1
+SELECT COUNT(*) FROM mysql.proc WHERE name = 'e1';
+COUNT(*)
+0
+#
+# Parameter names that the language does not accept
+#
+CREATE FUNCTION e1(class INT) RETURNS INT LANGUAGE JAVASCRIPT AS $$ return 1; $$;
+ERROR 42000: JavaScript: test.e1: parameter name 'class' cannot be used as an identifier
+CREATE FUNCTION e1(`my value` INT) RETURNS INT LANGUAGE JAVASCRIPT AS $$ return 1; $$;
+ERROR 42000: JavaScript: test.e1: parameter name 'my value' is not an identifier
+CREATE FUNCTION e1(`a){}),(function(b` INT) RETURNS INT LANGUAGE JAVASCRIPT AS $$ return 1; $$;
+ERROR 42000: JavaScript: test.e1: parameter name 'a){}),(function(b' is not an identifier
+CREATE FUNCTION e1(`1a` INT) RETURNS INT LANGUAGE JAVASCRIPT AS $$ return 1; $$;
+ERROR 42000: JavaScript: test.e1: parameter name '1a' is not an identifier
+CREATE FUNCTION e1(arguments INT) RETURNS INT LANGUAGE JAVASCRIPT AS $$ return 1; $$;
+ERROR 42000: JavaScript: test.e1: parameter name 'arguments' cannot be used as an identifier
+#
+# Routine kinds that are not implemented
+#
+CREATE PROCEDURE p1(a INT, OUT r INT) LANGUAGE JAVASCRIPT AS $$ r = a; $$;
+ERROR 42000: This version of MariaDB doesn't yet support 'A procedure in JavaScript'
+#
+# Exceptions at the call, with the line of the body
+#
+CREATE FUNCTION e2(what VARCHAR(20)) RETURNS INT LANGUAGE JAVASCRIPT AS $$
+  function inner() {
+    throw new RangeError('from the inner function');
+  }
+  const nothing = null;
+  switch (what) {
+    case 'error':   throw new Error('boom');
+    case 'type':    return undefined_function(1);
+    case 'null':    return nothing.x;
+    case 'inner':   return inner();
+    case 'string':  throw 'only a string';
+    case 'object':  throw {code: 7};
+    case 'caught':  try { throw new Error('x'); } catch (e) { return -1; }
+  }
+  return 0;
+$$;
+SELECT e2('error');
+ERROR HY000: JavaScript: test.e2: Error: boom at line 7
+SELECT e2('type');
+ERROR HY000: JavaScript: test.e2: ReferenceError: undefined_function is not defined at line 8
+SELECT e2('null');
+ERROR HY000: JavaScript: test.e2: TypeError: cannot read property 'x' of null at line 9
+SELECT e2('inner');
+ERROR HY000: JavaScript: test.e2: RangeError: from the inner function at line 3
+SELECT e2('string');
+ERROR HY000: JavaScript: test.e2: only a string
+SELECT e2('object');
+ERROR HY000: JavaScript: test.e2: [object Object]
+# The routine works after an error
+SELECT e2('caught'), e2('ok');
+e2('caught')	e2('ok')
+-1	0
+# An error in one row ends the statement
+CREATE TABLE t1 (w VARCHAR(20));
+INSERT INTO t1 VALUES ('ok'), ('error'), ('ok');
+SELECT e2(w) FROM t1;
+ERROR HY000: JavaScript: test.e2: Error: boom at line 7
+DROP TABLE t1;
+#
+# Results that have no SQL value
+#
+CREATE FUNCTION e3(what VARCHAR(20)) RETURNS DOUBLE LANGUAGE JAVASCRIPT AS $$
+  switch (what) {
+    case 'nan':      return 0 / 0;
+    case 'infinity': return -1 / 0;
+    case 'symbol':   return Symbol('s');
+    case 'function': return () => 1;
+    case 'promise':  return (async () => 1)();
+  }
+$$;
+SELECT e3('nan');
+ERROR HY000: JavaScript: test.e3: the result is NaN, which has no SQL value
+SELECT e3('infinity');
+ERROR HY000: JavaScript: test.e3: the result is an infinity, which has no SQL value
+SELECT e3('symbol');
+ERROR HY000: JavaScript: test.e3: the result is a symbol: it has no SQL value
+SELECT e3('function');
+ERROR HY000: JavaScript: test.e3: the result is a function: it has no SQL value
+SELECT e3('promise');
+ERROR HY000: JavaScript: test.e3: the result is a promise: asynchronous code is not supported
+# An object that cannot be serialised
+CREATE FUNCTION e4() RETURNS JSON LANGUAGE JAVASCRIPT AS
+$$ const a = {}; a.self = a; return a; $$;
+SELECT e4();
+ERROR HY000: JavaScript: test.e4: TypeError: circular reference
+# A JSON argument that is not JSON
+CREATE FUNCTION e5(j JSON) RETURNS INT LANGUAGE JAVASCRIPT AS $$ return 1; $$;
+SELECT e5('{not json');
+ERROR HY000: JavaScript: test.e5: SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)
+SELECT e5('{"a": 1}');
+e5('{"a": 1}')
+1
+#
+# The sandbox: no modules, no file or process access
+#
+CREATE FUNCTION e6() RETURNS INT LANGUAGE JAVASCRIPT AS $$ import * as std from 'std'; return 1; $$;
+ERROR 42000: JavaScript: test.e6: SyntaxError: Unexpected token '*' at line 1
+CREATE FUNCTION e6() RETURNS VARCHAR(200) LANGUAGE JAVASCRIPT AS
+$$ return ['require', 'process', 'std', 'os', 'fetch', 'console', 'print', 'load', 'scriptArgs']
+          .filter(name => typeof globalThis[name] !== 'undefined').join(','); $$;
+SELECT e6();
+e6()
+
+DROP FUNCTION e2;
+DROP FUNCTION e3;
+DROP FUNCTION e4;
+DROP FUNCTION e5;
+DROP FUNCTION e6;

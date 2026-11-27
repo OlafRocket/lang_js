@@ -1,0 +1,104 @@
+#
+# lang_js: time, KILL, stack and memory
+#
+SELECT @@global.lang_js_max_memory;
+@@global.lang_js_max_memory
+16777216
+CREATE FUNCTION spin(n INT) RETURNS INT LANGUAGE JAVASCRIPT AS
+$$ let i = 0; while (n === 0 || i < n) i++; return i; $$;
+SELECT spin(1000);
+spin(1000)
+1000
+#
+# A statement timeout stops a loop
+#
+SET STATEMENT max_statement_time = 0.5 FOR SELECT spin(0);
+ERROR 70100: Query was interrupted: execution time limit 0.5 sec exceeded
+# The routine works after it
+SELECT spin(10);
+spin(10)
+10
+#
+# KILL QUERY stops a loop. The session lives on
+#
+SELECT spin(0);
+connect  con2, localhost, root,,;
+KILL QUERY ID;
+disconnect con2;
+connection default;
+ERROR 70100: Query execution was interrupted
+SELECT spin(10);
+spin(10)
+10
+# The code cannot catch the interruption
+CREATE FUNCTION spin_catch() RETURNS INT LANGUAGE JAVASCRIPT AS
+$$ for (;;) { try { for (;;) ; } catch (e) { } finally { } } $$;
+SET STATEMENT max_statement_time = 0.5 FOR SELECT spin_catch();
+ERROR 70100: Query was interrupted: execution time limit 0.5 sec exceeded
+#
+# Recursion without an end is an error of the language, not a crash
+#
+CREATE FUNCTION deep(n INT) RETURNS INT LANGUAGE JAVASCRIPT AS
+$$ function r(k) { return k === 0 ? 0 : r(k - 1) + 1; } return r(n); $$;
+SELECT deep(20);
+deep(20)
+20
+SELECT deep(-1);
+ERROR HY000: JavaScript: test.deep: RangeError: Maximum call stack size exceeded at line N
+SELECT deep(20);
+deep(20)
+20
+# The same in a subquery and in a routine in SQL, where less stack
+# is left
+CREATE FUNCTION s_deep(n INT) RETURNS INT
+BEGIN
+RETURN deep(n);
+END|
+SELECT (SELECT s_deep(20));
+(SELECT s_deep(20))
+20
+SELECT (SELECT s_deep(-1));
+ERROR HY000: JavaScript: test.deep: RangeError: Maximum call stack size exceeded at line N
+#
+# Memory: one routine cannot take more than lang_js_max_memory
+#
+CREATE FUNCTION hungry() RETURNS INT LANGUAGE JAVASCRIPT AS
+$$ const all = []; for (;;) all.push(new Array(1000).fill(all.length)); $$;
+SELECT hungry();
+ERROR HY000: JavaScript: test.hungry: out of memory
+# The routine works after it
+CREATE FUNCTION modest() RETURNS INT LANGUAGE JAVASCRIPT AS
+$$ return new Array(1000).fill(1).length; $$;
+SELECT modest();
+modest()
+1000
+# A routine reads the limit when a session uses it for the first time
+SET GLOBAL lang_js_max_memory = 20000;
+connect  con3, localhost, root,,;
+# The server reports a body that does not compile at the load as a
+# routine that cannot be loaded; the message of the plugin is a warning
+SELECT modest();
+ERROR HY000: Failed to load routine test.modest (internal code -6). For more details, run SHOW WARNINGS
+SHOW WARNINGS;
+Level	Code	Message
+Error	1064	JavaScript: test.modest: the memory limit of 20000 bytes is too small for a routine
+Error	1457	Failed to load routine test.modest (internal code -6). For more details, run SHOW WARNINGS
+SET GLOBAL lang_js_max_memory = 0;
+SELECT modest();
+modest()
+1000
+disconnect con3;
+connection default;
+SELECT modest();
+modest()
+1000
+SET GLOBAL lang_js_max_memory = DEFAULT;
+SELECT @@global.lang_js_max_memory;
+@@global.lang_js_max_memory
+16777216
+DROP FUNCTION spin;
+DROP FUNCTION spin_catch;
+DROP FUNCTION deep;
+DROP FUNCTION s_deep;
+DROP FUNCTION hungry;
+DROP FUNCTION modest;

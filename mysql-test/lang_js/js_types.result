@@ -1,0 +1,312 @@
+#
+# lang_js: SQL values as JavaScript values and back
+#
+#
+# Arguments. Each function describes what it receives
+#
+CREATE FUNCTION d_int(x INT) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return typeof x + ' ' + String(x); $$;
+CREATE FUNCTION d_uint(x INT UNSIGNED) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return typeof x + ' ' + String(x); $$;
+CREATE FUNCTION d_tiny(x TINYINT) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return typeof x + ' ' + String(x); $$;
+CREATE FUNCTION d_bool(x BOOLEAN) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return typeof x + ' ' + String(x); $$;
+CREATE FUNCTION d_big(x BIGINT) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return typeof x + ' ' + String(x); $$;
+CREATE FUNCTION d_ubig(x BIGINT UNSIGNED) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return typeof x + ' ' + String(x); $$;
+CREATE FUNCTION d_double(x DOUBLE) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return typeof x + ' ' + String(x); $$;
+CREATE FUNCTION d_float(x FLOAT) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return typeof x + ' ' + String(x); $$;
+CREATE FUNCTION d_dec(x DECIMAL(30,5)) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return typeof x + ' ' + String(x); $$;
+CREATE FUNCTION d_year(x YEAR) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return typeof x + ' ' + String(x); $$;
+CREATE FUNCTION d_bit(x BIT(8)) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return typeof x + ' ' + String(x); $$;
+CREATE FUNCTION d_date(x DATE) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return typeof x + ' ' + String(x); $$;
+CREATE FUNCTION d_time(x TIME(2)) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return typeof x + ' ' + String(x); $$;
+CREATE FUNCTION d_datetime(x DATETIME(3)) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return typeof x + ' ' + String(x); $$;
+CREATE FUNCTION d_text(x VARCHAR(50) CHARACTER SET utf8mb4) RETURNS VARCHAR(100) CHARACTER SET utf8mb4 LANGUAGE JAVASCRIPT AS
+$$ return typeof x + ' ' + x.length + ' ' + x; $$;
+CREATE FUNCTION d_latin1(x VARCHAR(50) CHARACTER SET latin1) RETURNS VARCHAR(100) CHARACTER SET utf8mb4 LANGUAGE JAVASCRIPT AS
+$$ return typeof x + ' ' + x.length + ' ' + x; $$;
+CREATE FUNCTION d_bin(x VARBINARY(50)) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return x.constructor.name + ' ' + x.length + ' [' + Array.from(x) + ']'; $$;
+CREATE FUNCTION d_blob(x BLOB) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return x.constructor.name + ' ' + x.length + ' [' + Array.from(x) + ']'; $$;
+CREATE FUNCTION d_vector(x VECTOR(3)) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return x.constructor.name + ' ' + x.length + ' [' + Array.from(x) + ']'; $$;
+CREATE FUNCTION d_json(x JSON) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return typeof x + ' ' + (Array.isArray(x) ? 'array ' + x.length : Object.keys(x).join(',')); $$;
+CREATE FUNCTION d_uuid(x UUID) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return typeof x + ' ' + String(x); $$;
+CREATE FUNCTION d_inet6(x INET6) RETURNS VARCHAR(100) LANGUAGE JAVASCRIPT AS
+$$ return typeof x + ' ' + String(x); $$;
+SELECT d_int(42), d_int(-2147483648), d_int(NULL);
+d_int(42)	d_int(-2147483648)	d_int(NULL)
+number 42	number -2147483648	object null
+SELECT d_uint(4294967295), d_tiny(-128), d_bool(TRUE), d_bool(FALSE);
+d_uint(4294967295)	d_tiny(-128)	d_bool(TRUE)	d_bool(FALSE)
+number 4294967295	number -128	number 1	number 0
+# BIGINT: a Number inside the safe integer range, a BigInt outside
+SELECT d_big(9007199254740991), d_big(-9007199254740991);
+d_big(9007199254740991)	d_big(-9007199254740991)
+number 9007199254740991	number -9007199254740991
+SELECT d_big(9007199254740992), d_big(-9223372036854775808);
+d_big(9007199254740992)	d_big(-9223372036854775808)
+bigint 9007199254740992	bigint -9223372036854775808
+SELECT d_ubig(9007199254740991), d_ubig(18446744073709551615);
+d_ubig(9007199254740991)	d_ubig(18446744073709551615)
+number 9007199254740991	bigint 18446744073709551615
+SELECT d_double(1.5), d_double(-1e300), d_double(3), d_float(0.25);
+d_double(1.5)	d_double(-1e300)	d_double(3)	d_float(0.25)
+number 1.5	number -1e+300	number 3	number 0.25
+SELECT d_dec(12345678901234567890.12345), d_dec(-0.5);
+d_dec(12345678901234567890.12345)	d_dec(-0.5)
+string 12345678901234567890.12345	string -0.50000
+SELECT d_year(2026), d_bit(b'101');
+d_year(2026)	d_bit(b'101')
+number 2026	number 5
+SELECT d_date('2026-02-28'), d_time('12:34:56.78'), d_datetime('2026-02-28 23:59:59.123');
+d_date('2026-02-28')	d_time('12:34:56.78')	d_datetime('2026-02-28 23:59:59.123')
+string 2026-02-28	string 12:34:56.78	string 2026-02-28 23:59:59.123
+SET NAMES utf8mb4;
+SELECT d_text('grüße €'), d_text(''), d_text('𝄞');
+d_text('grüße €')	d_text('')	d_text('?')
+string 7 grüße €	string 0 	string 2 𝄞
+SELECT d_latin1(CONVERT('grüße' USING latin1));
+d_latin1(CONVERT('grüße' USING latin1))
+string 5 grüße
+SET NAMES latin1;
+SELECT d_bin(x'00FF10'), d_bin(''), d_blob(x'0102');
+d_bin(x'00FF10')	d_bin('')	d_blob(x'0102')
+Uint8Array 3 [0,255,16]	Uint8Array 0 []	Uint8Array 2 [1,2]
+SELECT d_vector(VEC_FromText('[1,2.5,-3]'));
+d_vector(VEC_FromText('[1,2.5,-3]'))
+Float32Array 3 [1,2.5,-3]
+SELECT d_json('{"a": 1, "b": [true, null]}'), d_json('[1, 2, 3]');
+d_json('{"a": 1, "b": [true, null]}')	d_json('[1, 2, 3]')
+object a,b	object array 3
+SELECT d_uuid('123e4567-e89b-12d3-a456-426655440000'), d_inet6('::ffff:192.0.2.1');
+d_uuid('123e4567-e89b-12d3-a456-426655440000')	d_inet6('::ffff:192.0.2.1')
+string 123e4567-e89b-12d3-a456-426655440000	string ::ffff:192.0.2.1
+#
+# Results. The server converts the value to the declared type
+#
+CREATE FUNCTION r_int(what VARCHAR(20)) RETURNS INT LANGUAGE JAVASCRIPT AS $$
+  switch (what) {
+    case 'number':  return 42;
+    case 'float':   return 41.5;
+    case 'string':  return '43';
+    case 'true':    return true;
+    case 'false':   return false;
+    case 'bigint':  return 44n;
+    case 'null':    return null;
+    case 'undef':   return undefined;
+    case 'text':    return 'abc';
+    case 'large':   return 2 ** 40;
+  }
+$$;
+SELECT r_int('number'), r_int('float'), r_int('string'), r_int('true'),
+r_int('false'), r_int('bigint'), r_int('null'), r_int('undef');
+r_int('number')	r_int('float')	r_int('string')	r_int('true')	r_int('false')	r_int('bigint')	r_int('null')	r_int('undef')
+42	42	43	1	0	44	NULL	NULL
+# In strict mode a value that does not fit is an error
+SELECT r_int('text');
+ERROR 22007: Incorrect integer value: 'abc' for column ``.``.`r_int('text')` at row 0
+SELECT r_int('large');
+ERROR 22003: Out of range value for column 'r_int('large')' at row 0
+# The sql_mode of the definition counts, as for a routine in SQL
+SET @save_sql_mode = @@sql_mode;
+SET sql_mode = '';
+SELECT r_int('text');
+ERROR 22007: Incorrect integer value: 'abc' for column ``.``.`r_int('text')` at row 0
+CREATE FUNCTION r_int_lax(what VARCHAR(20)) RETURNS INT LANGUAGE JAVASCRIPT AS
+$$ return what === 'text' ? '12abc' : 2 ** 40; $$;
+SET sql_mode = @save_sql_mode;
+SELECT r_int_lax('text'), r_int_lax('large');
+r_int_lax('text')	r_int_lax('large')
+12	2147483647
+Warnings:
+Warning	1265	Data truncated for column 'r_int_lax('text')' at row 0
+CREATE FUNCTION r_ubig(n INT) RETURNS BIGINT UNSIGNED LANGUAGE JAVASCRIPT AS
+$$ return 2n ** 64n - BigInt(n); $$;
+SELECT r_ubig(1), r_ubig(2);
+r_ubig(1)	r_ubig(2)
+18446744073709551615	18446744073709551614
+SELECT r_ubig(0);
+ERROR 22003: Out of range value for column 'r_ubig(0)' at row 0
+CREATE FUNCTION r_big(n BIGINT) RETURNS BIGINT LANGUAGE JAVASCRIPT AS
+$$ return typeof n === 'bigint' ? n - 1n : n - 1; $$;
+SELECT r_big(-9223372036854775807), r_big(9223372036854775807), r_big(10);
+r_big(-9223372036854775807)	r_big(9223372036854775807)	r_big(10)
+-9223372036854775808	9223372036854775806	9
+CREATE FUNCTION r_double(x DOUBLE) RETURNS DOUBLE LANGUAGE JAVASCRIPT AS
+$$ return Math.sqrt(x); $$;
+SELECT r_double(2), r_double(16);
+r_double(2)	r_double(16)
+1.4142135623730951	4
+CREATE FUNCTION r_dec(x DECIMAL(30,5)) RETURNS DECIMAL(30,5) LANGUAGE JAVASCRIPT AS
+$$ return x; $$;
+SELECT r_dec(12345678901234567890.12345);
+r_dec(12345678901234567890.12345)
+12345678901234567890.12345
+CREATE FUNCTION r_dec2() RETURNS DECIMAL(10,2) LANGUAGE JAVASCRIPT AS
+$$ return 0.1 + 0.2; $$;
+SELECT r_dec2();
+r_dec2()
+0.30
+Warnings:
+Note	1265	Data truncated for column 'r_dec2()' at row 0
+# The body is in the character set of the client that creates the
+# function
+SET NAMES utf8mb4;
+CREATE FUNCTION r_text(what VARCHAR(20)) RETURNS VARCHAR(100) CHARACTER SET utf8mb4 LANGUAGE JAVASCRIPT AS $$
+  switch (what) {
+    case 'number':  return 42;
+    case 'float':   return 1.5;
+    case 'bigint':  return 2n ** 70n;
+    case 'true':    return true;
+    case 'object':  return {a: 1, b: ['x', null]};
+    case 'array':   return [1, 'two', {three: 3}];
+    case 'unicode': return 'grüße € 𝄞';
+    case 'empty':   return '';
+  }
+$$;
+SELECT r_text('number'), r_text('float'), r_text('bigint'), r_text('true');
+r_text('number')	r_text('float')	r_text('bigint')	r_text('true')
+42	1.5	1180591620717411303424	1
+SELECT r_text('object'), r_text('array'), r_text('unicode'), r_text('empty'), r_text('none');
+r_text('object')	r_text('array')	r_text('unicode')	r_text('empty')	r_text('none')
+{"a":1,"b":["x",null]}	[1,"two",{"three":3}]	grüße € 𝄞		NULL
+SET NAMES latin1;
+CREATE FUNCTION r_date(y INT, m INT, d INT) RETURNS DATE LANGUAGE JAVASCRIPT AS
+$$ const p = (v, n) => String(v).padStart(n, '0'); return `${p(y, 4)}-${p(m, 2)}-${p(d, 2)}`; $$;
+SELECT r_date(2026, 2, 28);
+r_date(2026, 2, 28)
+2026-02-28
+SELECT r_date(2026, 2, 30);
+ERROR 22007: Incorrect date value: '2026-02-30' for column ``.``.`r_date(2026, 2, 30)` at row 0
+CREATE FUNCTION r_datetime(x DATETIME(3)) RETURNS DATETIME(3) LANGUAGE JAVASCRIPT AS
+$$ return x; $$;
+SELECT r_datetime('2026-02-28 23:59:59.123');
+r_datetime('2026-02-28 23:59:59.123')
+2026-02-28 23:59:59.123
+# Binary values
+CREATE FUNCTION r_bin(what VARCHAR(20)) RETURNS VARBINARY(100) LANGUAGE JAVASCRIPT AS $$
+  switch (what) {
+    case 'uint8':   return new Uint8Array([0, 255, 16]);
+    case 'buffer':  return new Uint8Array([1, 2, 3, 4]).buffer;
+    case 'part':    return new Uint8Array([1, 2, 3, 4]).subarray(1, 3);
+    case 'uint16':  return new Uint16Array([258]);
+    case 'empty':   return new Uint8Array(0);
+    case 'string':  return 'ab';
+  }
+$$;
+SELECT HEX(r_bin('uint8')), HEX(r_bin('buffer')), HEX(r_bin('part')),
+HEX(r_bin('uint16')), HEX(r_bin('empty')), HEX(r_bin('string'));
+HEX(r_bin('uint8'))	HEX(r_bin('buffer'))	HEX(r_bin('part'))	HEX(r_bin('uint16'))	HEX(r_bin('empty'))	HEX(r_bin('string'))
+00FF10	01020304	0203	0201		6162
+CREATE FUNCTION r_reverse(x VARBINARY(100)) RETURNS VARBINARY(100) LANGUAGE JAVASCRIPT AS
+$$ return x.reverse(); $$;
+SELECT HEX(r_reverse(x'0001FE80'));
+HEX(r_reverse(x'0001FE80'))
+80FE0100
+# VECTOR
+CREATE FUNCTION r_scale(v VECTOR(3), f DOUBLE) RETURNS VECTOR(3) LANGUAGE JAVASCRIPT AS
+$$ return v.map(x => x * f); $$;
+SELECT VEC_ToText(r_scale(VEC_FromText('[1,2.5,-3]'), 2));
+VEC_ToText(r_scale(VEC_FromText('[1,2.5,-3]'), 2))
+[2,5,-6]
+CREATE FUNCTION r_vector_wrong() RETURNS VECTOR(3) LANGUAGE JAVASCRIPT AS
+$$ return new Float32Array([1, 2]); $$;
+SELECT r_vector_wrong();
+ERROR 22007: Incorrect vector value: '\x00\x00\x80?\x00\x00\x00@' for column ``.``.`r_vector_wrong()` at row 0
+# JSON: the server keeps the return type as LONGTEXT. An object or
+# an array is serialised; a scalar is stored as it is
+CREATE FUNCTION r_json(what VARCHAR(20)) RETURNS JSON LANGUAGE JAVASCRIPT AS $$
+  switch (what) {
+    case 'object':  return {a: 1, b: [true, null], c: 'x'};
+    case 'array':   return [1, 2];
+    case 'string':  return 'text';
+    case 'number':  return 1.5;
+    case 'true':    return true;
+    case 'null':    return null;
+    case 'quoted':  return JSON.stringify('text');
+  }
+$$;
+SELECT r_json('object'), r_json('array'), r_json('string'), r_json('number'),
+r_json('true'), r_json('null'), r_json('quoted');
+r_json('object')	r_json('array')	r_json('string')	r_json('number')	r_json('true')	r_json('null')	r_json('quoted')
+{"a":1,"b":[true,null],"c":"x"}	[1,2]	text	1.5	1	NULL	"text"
+SELECT JSON_VALUE(r_json('object'), '$.c');
+JSON_VALUE(r_json('object'), '$.c')
+x
+CREATE FUNCTION r_json_merge(a JSON, b JSON) RETURNS JSON LANGUAGE JAVASCRIPT AS
+$$ return {...a, ...b}; $$;
+SELECT r_json_merge('{"a": 1, "b": 2}', '{"b": 3, "c": [4]}');
+r_json_merge('{"a": 1, "b": 2}', '{"b": 3, "c": [4]}')
+{"a":1,"b":3,"c":[4]}
+# UUID and INET6 take a string
+CREATE FUNCTION r_uuid(x UUID) RETURNS UUID LANGUAGE JAVASCRIPT AS
+$$ return x.toUpperCase(); $$;
+SELECT r_uuid('123e4567-e89b-12d3-a456-426655440000');
+r_uuid('123e4567-e89b-12d3-a456-426655440000')
+123e4567-e89b-12d3-a456-426655440000
+# From table columns
+CREATE TABLE t1 (id INT, b BIGINT, d DECIMAL(10,2), s VARCHAR(20), v VARBINARY(10), j JSON);
+INSERT INTO t1 VALUES
+(1, 1, 1.10, 'a', x'01', '{"k": 1}'),
+(2, 9007199254740993, -2.25, 'b', x'', '[1]'),
+(3, NULL, NULL, 'c', x'FFFF', '{}');
+SELECT id, d_big(b), d_dec(d), d_text(s), d_bin(v), d_json(j) FROM t1 ORDER BY id;
+id	d_big(b)	d_dec(d)	d_text(s)	d_bin(v)	d_json(j)
+1	number 1	string 1.10000	string 1 a	Uint8Array 1 [1]	object k
+2	bigint 9007199254740993	string -2.25000	string 1 b	Uint8Array 0 []	object array 1
+3	object null	object null	string 1 c	Uint8Array 2 [255,255]	object 
+DROP TABLE t1;
+DROP FUNCTION d_int;
+DROP FUNCTION d_uint;
+DROP FUNCTION d_tiny;
+DROP FUNCTION d_bool;
+DROP FUNCTION d_big;
+DROP FUNCTION d_ubig;
+DROP FUNCTION d_double;
+DROP FUNCTION d_float;
+DROP FUNCTION d_dec;
+DROP FUNCTION d_year;
+DROP FUNCTION d_bit;
+DROP FUNCTION d_date;
+DROP FUNCTION d_time;
+DROP FUNCTION d_datetime;
+DROP FUNCTION d_text;
+DROP FUNCTION d_latin1;
+DROP FUNCTION d_bin;
+DROP FUNCTION d_blob;
+DROP FUNCTION d_vector;
+DROP FUNCTION d_json;
+DROP FUNCTION d_uuid;
+DROP FUNCTION d_inet6;
+DROP FUNCTION r_int;
+DROP FUNCTION r_int_lax;
+DROP FUNCTION r_ubig;
+DROP FUNCTION r_big;
+DROP FUNCTION r_double;
+DROP FUNCTION r_dec;
+DROP FUNCTION r_dec2;
+DROP FUNCTION r_text;
+DROP FUNCTION r_date;
+DROP FUNCTION r_datetime;
+DROP FUNCTION r_bin;
+DROP FUNCTION r_reverse;
+DROP FUNCTION r_scale;
+DROP FUNCTION r_vector_wrong;
+DROP FUNCTION r_json;
+DROP FUNCTION r_json_merge;
+DROP FUNCTION r_uuid;

@@ -15,13 +15,42 @@
    Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA */
 
 /*
-  lang_js plugin: start, stop and status variables of the daemon plugin.
+  lang_js plugin: start, stop, system and status variables of the daemon
+  plugin.
 */
 
 #include <my_global.h>
 #include <mysql/plugin.h>
 #include "lang_js.h"
 #include "engine/js_engine.h"
+
+
+static unsigned long long max_memory;
+
+static MYSQL_SYSVAR_ULONGLONG(max_memory, max_memory,
+  PLUGIN_VAR_RQCMDARG,
+  "Memory in bytes that one JavaScript routine of one session can use. "
+  "A routine reads the value when a session uses it for the first time. "
+  "0 means no limit",
+  NULL, NULL, 16ULL * 1024 * 1024, 0, ~0ULL, 1);
+
+static struct st_mysql_sys_var *sys_vars[]=
+{
+  MYSQL_SYSVAR(max_memory),
+  NULL
+};
+
+
+st_mysql_sys_var **lang_js_sys_vars()
+{
+  return sys_vars;
+}
+
+
+unsigned long long lang_js_max_memory()
+{
+  return max_memory;
+}
 
 
 static struct st_mysql_show_var status_vars[]=

@@ -19,7 +19,7 @@ FIND_PACKAGE(Threads REQUIRED)
 SET(LANG_JS_ENGINE "quickjs")
 SET(LANG_JS_ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/engine/${LANG_JS_ENGINE}")
 
-MYSQL_ADD_PLUGIN(lang_js plugin.cc lang_js.cc
+MYSQL_ADD_PLUGIN(lang_js plugin.cc lang_js.cc js_routine.cc
   ${LANG_JS_ENGINE_DIR}/js_engine.cc
   RECOMPILE_FOR_EMBEDDED MODULE_ONLY COMPONENT Server
   LINK_LIBRARIES lang_js_quickjs m Threads::Threads)

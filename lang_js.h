@@ -22,9 +22,14 @@
 */
 
 struct st_mysql_show_var;                 /* mysql/plugin.h */
+struct st_mysql_sys_var;
 
 int lang_js_init(void *);
 int lang_js_deinit(void *);
 st_mysql_show_var *lang_js_status_vars();
+st_mysql_sys_var **lang_js_sys_vars();
+
+/* @@lang_js_max_memory: bytes for one compiled routine, 0 for no limit */
+unsigned long long lang_js_max_memory();
 
 #endif /* LANG_JS_H */

@@ -19,7 +19,7 @@
 
   The library declares three plugins:
 
-    lang_js      Daemon plugin. Owns the status variables.
+    lang_js      Daemon plugin. Owns the system and status variables.
     JAVASCRIPT   Language plugin: CREATE ... LANGUAGE JAVASCRIPT.
     JS           Language plugin: the same language under a second name.
 
@@ -32,18 +32,15 @@
 #include <sql_class.h>
 #include <mysql/plugin_language.h>
 #include "lang_js.h"
+#include "js_routine.h"
 
 
 class Language_handler_js: public Language_handler
 {
 public:
-  /* Not implemented: every definition is refused */
-  Language_routine *compile(THD *, const Language_routine_def &def) override
+  Language_routine *compile(THD *thd, const Language_routine_def &def) override
   {
-    my_error(ER_NOT_SUPPORTED_YET, MYF(0),
-             def.returns ? "A function in JavaScript"
-                         : "A procedure in JavaScript");
-    return NULL;
+    return lang_js_compile(thd, def);
   }
 };
 
@@ -72,7 +69,7 @@ maria_declare_plugin(lang_js)
   lang_js_deinit,
   0x0001,
   lang_js_status_vars(),     /* status variables */
-  NULL,                      /* system variables */
+  lang_js_sys_vars(),        /* system variables */
   "0.1",
   MariaDB_PLUGIN_MATURITY_EXPERIMENTAL
 },

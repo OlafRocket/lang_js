@@ -1,10 +1,24 @@
 # lang_js
 
-JavaScript as a language for MariaDB stored routines:
-`CREATE FUNCTION ... LANGUAGE JAVASCRIPT AS $$ ... $$`.
+JavaScript as a language for MariaDB stored routines.
 
-Status: prototype. The plugin registers the language; routine bodies are
-not compiled yet, and every `CREATE` in the language is refused.
+```sql
+CREATE FUNCTION discount(price DECIMAL(10,2), percent INT) RETURNS DECIMAL(10,2)
+  LANGUAGE JAVASCRIPT DETERMINISTIC NO SQL AS $$
+    const p = Number(price);
+    return (p - p * percent / 100).toFixed(2);
+$$;
+
+SELECT discount(price, 15) FROM products;
+```
+
+Status: prototype.
+
+| Routine kind | State |
+|---|---|
+| Scalar function | Implemented |
+| Procedure | Refused at `CREATE` |
+| Aggregate function, trigger, event | Not available in the server interface |
 
 ## Requirements
 
@@ -18,23 +32,93 @@ not compiled yet, and every `CREATE` in the language is refused.
 
 | Plugin | Type | Purpose |
 |---|---|---|
-| `lang_js` | DAEMON | Status variables |
+| `lang_js` | DAEMON | System and status variables |
 | `JAVASCRIPT` | LANGUAGE | The language name in `LANGUAGE JAVASCRIPT` |
 | `JS` | LANGUAGE | Second name of the same language |
+
+| System variable | Scope | Default | Content |
+|---|---|---|---|
+| `lang_js_max_memory` | Global | 16777216 | Bytes that one routine of one session can use. 0: no limit. A routine reads the value when a session uses it for the first time |
 
 | Status variable | Content |
 |---|---|
 | `Lang_js_engine` | Name of the engine |
 | `Lang_js_engine_version` | Version of the engine |
 
+## The body
+
+| Topic | Rule |
+|---|---|
+| Form | The body of a function. The parameters are the SQL parameters, in the spelling of the declaration. `return` gives the result |
+| No `return`, `return` without a value | The result is NULL |
+| Mode | Strict mode |
+| Parameter names | Identifiers of the language that are not reserved words. Other names are refused at `CREATE` |
+| Character set | The body is read in the character set of the client that created the routine and converted to UTF-8 |
+| Line numbers | Lines of the body as written; the line that holds the opening quote is line 1 |
+| State | A routine has its own global object per session. It is kept between calls. It is not shared with other routines or other sessions |
+| Not available | Modules (`import`), file, network and process access, `console`, asynchronous results (a returned promise is an error) |
+
+## Values
+
+| SQL type | Argument in JavaScript | Accepted as result |
+|---|---|---|
+| NULL | `null` | `null`, `undefined` |
+| TINYINT to INT, BOOLEAN, YEAR, BIT | Number | Number, boolean, BigInt, numeric string |
+| BIGINT | Number inside the safe integer range (2^53 - 1), BigInt outside | Number, BigInt |
+| FLOAT, DOUBLE | Number | Number. NaN and the infinities are an error |
+| DECIMAL | String | String, Number |
+| DATE, TIME, DATETIME, TIMESTAMP | String | String |
+| CHAR, VARCHAR, TEXT | String | String; a Number or BigInt as its digits; an object or array as JSON text |
+| BINARY, VARBINARY, BLOB | `Uint8Array` | Typed array, `ArrayBuffer`, String |
+| VECTOR | `Float32Array` | `Float32Array` of the declared dimension |
+| JSON | The parsed value | Object or array, serialised with `JSON.stringify` |
+| UUID, INET4, INET6 | String | String |
+
+The server converts the result to the declared return type under the
+rules of an assignment in a routine: with a strict `sql_mode` in the
+definition, a value that does not fit is an error.
+
+The server stores a return type `JSON` as `LONGTEXT`. A scalar result of
+such a function is stored as it is, not as JSON text: `return 'a'` gives
+`a`. `return JSON.stringify(value)` gives JSON text for every value.
+
+## Limits
+
+| Limit | Behaviour |
+|---|---|
+| Time | `KILL QUERY`, `KILL CONNECTION` and `max_statement_time` stop running code. The code cannot catch the interruption |
+| Memory | `lang_js_max_memory` per routine and session. An allocation beyond it fails with `out of memory`; the routine stays usable |
+| Stack | The engine uses the stack that the server thread has left at the call, less a reserve of 48 KiB. Deeper recursion raises `RangeError`. The depth depends on `thread_stack` and on the statement that calls the function |
+
+## Errors
+
+| Case | SQL error |
+|---|---|
+| The body does not compile, at `CREATE` | `ER_PARSE_ERROR` with the message of the engine and the line |
+| The body does not compile when a session loads the routine (for example under a smaller memory limit) | `ER_SP_PROC_TABLE_CORRUPT` from the server; the message of the plugin is in `SHOW WARNINGS` |
+| Exception at the call | `ER_UNKNOWN_ERROR` with the text of the exception and the line |
+| Result without an SQL value (NaN, symbol, function, promise) | `ER_UNKNOWN_ERROR` |
+| Result that does not fit the return type | The conversion error of the server |
+
+## Known limitations
+
+| Topic | State |
+|---|---|
+| Body that closes the function | A body such as `return 1; }); (function () {` compiles when the text as a whole evaluates to a function. The body is not checked to be the body of one function |
+| Line of a `null` literal access | For a property read on a literal directly after a `case` label, the engine reports the line of the `switch` |
+| `Date` results | A `Date` is serialised as a JSON string, not converted to a temporal value |
+| Memory accounting | Memory of the engine is not counted in the memory of the session |
+| Memory per session | Each routine that a session uses has a runtime of its own |
+
 ## Source layout
 
 | Path | Content |
 |---|---|
 | `plugin.cc` | `maria_declare_plugin` block and the `Language_handler` |
-| `lang_js.cc`, `lang_js.h` | Start, stop, status variables |
-| `engine/js_engine.h` | Interface between the server-facing code and the engine |
-| `engine/quickjs/` | Implementation of the interface for QuickJS-ng |
+| `lang_js.cc`, `lang_js.h` | Start, stop, system and status variables |
+| `js_routine.cc`, `js_routine.h` | `Language_routine` of the server: definition, arguments and result between server types and the engine interface; stack limit; kill state |
+| `engine/js_engine.h` | Interface between the server-facing code and the engine, with value types of its own |
+| `engine/quickjs/` | Implementation of the interface for QuickJS-ng: one runtime and one context per compiled routine |
 | `third_party/quickjs/` | Vendored engine source |
 | `mysql-test/lang_js/` | MTR suite |
 
@@ -62,5 +146,8 @@ perl mariadb-test-run.pl --suite=lang_js --force
 
 | Test | Covers |
 |---|---|
-| `lang_js` | The three plugins, the library name, the status variables |
-| `routine_refused` | `CREATE FUNCTION` and `CREATE PROCEDURE` in both language names are refused and leave no routine |
+| `lang_js` | The three plugins, the library name, system and status variables |
+| `js_function` | Body forms, both language names, catalog, use in statements, prepared statements and SQL routines, strict mode, state per session and routine, replace and drop |
+| `js_types` | Every argument type; results converted to the return type; binary, VECTOR and JSON values; body character set |
+| `js_errors` | Compile errors with line, parameter names, exceptions with line, results without an SQL value, absence of modules and host objects |
+| `js_limits` | Statement timeout, `KILL QUERY`, recursion limit, memory limit |

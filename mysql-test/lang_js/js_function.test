@@ -1,0 +1,146 @@
+--echo #
+--echo # lang_js: scalar functions in JavaScript
+--echo #
+
+--echo # The body is the body of a function. The parameters are the SQL
+--echo # parameters; return gives the result
+
+CREATE FUNCTION f1(n INT) RETURNS INT LANGUAGE JAVASCRIPT AS $$ return n * 42; $$;
+SELECT f1(1), f1(-3), f1(0);
+
+--echo # A NULL argument is null; null arithmetic gives 0
+SELECT f1(NULL);
+
+--echo # The second name of the language
+CREATE FUNCTION f2(a VARCHAR(20), b VARCHAR(20)) RETURNS VARCHAR(50)
+  LANGUAGE JS DETERMINISTIC NO SQL AS $$
+    // helper functions and template literals
+    function shout(s) { return s.toUpperCase(); }
+    const sep = a.length > 3 ? ' -- ' : '; ';
+    return `${shout(a)}${sep}${b}`;
+$$;
+SELECT f2('ab', 'cd'), f2('abcd', "it's");
+
+--echo # A body without return, and a return without a value, give NULL
+CREATE FUNCTION f3() RETURNS INT LANGUAGE JAVASCRIPT AS $$ const x = 1; $$;
+CREATE FUNCTION f4(n INT) RETURNS INT LANGUAGE JAVASCRIPT AS
+$$ if (n > 0) return; return n; $$;
+SELECT f3(), f4(1), f4(-1);
+
+--echo # The body as a string literal
+CREATE FUNCTION f5(n INT) RETURNS INT LANGUAGE JAVASCRIPT AS 'return n + 1;';
+SELECT f5(41);
+
+--echo # A parameter is used in the spelling of its declaration
+CREATE FUNCTION f6(Total INT, `$rate` DOUBLE) RETURNS DOUBLE
+  LANGUAGE JAVASCRIPT AS $$ return Total * $rate; $$;
+SELECT f6(10, 0.5);
+
+--echo # The definition in the catalog
+--vertical_results
+--replace_column 5 # 6 # 7 #
+SHOW CREATE FUNCTION f2;
+--horizontal_results
+SELECT ROUTINE_NAME, ROUTINE_BODY, EXTERNAL_LANGUAGE, IS_DETERMINISTIC,
+       ROUTINE_DEFINITION
+FROM INFORMATION_SCHEMA.ROUTINES
+WHERE ROUTINE_SCHEMA = 'test' AND ROUTINE_NAME IN ('f1', 'f5')
+ORDER BY ROUTINE_NAME;
+
+--echo #
+--echo # In statements
+--echo #
+
+CREATE TABLE t1 (a INT, s VARCHAR(20));
+INSERT INTO t1 VALUES (1, 'one'), (2, 'two'), (3, NULL), (NULL, 'none');
+SELECT a, f1(a), f2(COALESCE(s, '?'), 'x') FROM t1 ORDER BY a;
+SELECT a FROM t1 WHERE f1(a) > 50 ORDER BY a;
+SELECT SUM(f1(a)) FROM t1;
+SELECT f1(f5(f5(0)));
+
+PREPARE st FROM 'SELECT f1(?) + f5(?)';
+SET @x = 2, @y = 5;
+EXECUTE st USING @x, @y;
+EXECUTE st USING @y, @x;
+DEALLOCATE PREPARE st;
+
+--echo # Called from a routine in SQL
+DELIMITER |;
+CREATE FUNCTION s1(n INT) RETURNS INT
+BEGIN
+  DECLARE total INT DEFAULT 0;
+  DECLARE i INT DEFAULT 1;
+  WHILE i <= n DO
+    SET total = total + f1(i);
+    SET i = i + 1;
+  END WHILE;
+  RETURN total;
+END|
+DELIMITER ;|
+SELECT s1(4);
+
+--echo #
+--echo # Recursion and closures inside the body
+--echo #
+
+CREATE FUNCTION fib(n INT) RETURNS BIGINT LANGUAGE JAVASCRIPT DETERMINISTIC AS $$
+  const memo = new Map();
+  const f = k => k < 2 ? k : memo.get(k) ?? (memo.set(k, f(k - 1) + f(k - 2)), memo.get(k));
+  return f(n);
+$$;
+SELECT fib(10), fib(50);
+
+--echo #
+--echo # Strict mode: an assignment to an undeclared name is an error
+--echo #
+
+CREATE FUNCTION f7() RETURNS INT LANGUAGE JAVASCRIPT AS $$ undeclared = 1; return undeclared; $$;
+--error ER_UNKNOWN_ERROR
+SELECT f7();
+
+--echo #
+--echo # State: a routine has its own global object per session. It is kept
+--echo # between calls, not shared with other routines or other sessions
+--echo #
+
+CREATE FUNCTION counter() RETURNS INT LANGUAGE JAVASCRIPT AS
+$$ globalThis.n = (globalThis.n || 0) + 1; return globalThis.n; $$;
+CREATE FUNCTION counter2() RETURNS INT LANGUAGE JAVASCRIPT AS
+$$ globalThis.n = (globalThis.n || 0) + 1; return globalThis.n; $$;
+SELECT counter(), counter(), counter();
+SELECT counter2();
+SELECT counter() FROM t1;
+
+--echo # Another session: the function is loaded from the catalog
+connect (con2, localhost, root,,);
+SELECT counter();
+SELECT f1(2), f2('load', 'ed');
+disconnect con2;
+connection default;
+SELECT counter();
+
+--echo #
+--echo # Replace and drop
+--echo #
+
+CREATE OR REPLACE FUNCTION f1(n INT) RETURNS INT LANGUAGE JAVASCRIPT AS $$ return n + 1000; $$;
+SELECT f1(1);
+--error ER_SP_ALREADY_EXISTS
+CREATE FUNCTION f1(n INT) RETURNS INT LANGUAGE JAVASCRIPT AS $$ return 0; $$;
+CREATE FUNCTION IF NOT EXISTS f1(n INT) RETURNS INT LANGUAGE JAVASCRIPT AS $$ return 0; $$;
+SELECT f1(1);
+DROP FUNCTION f1;
+--error ER_SP_DOES_NOT_EXIST
+SELECT f1(1);
+
+DROP FUNCTION s1;
+DROP FUNCTION f2;
+DROP FUNCTION f3;
+DROP FUNCTION f4;
+DROP FUNCTION f5;
+DROP FUNCTION f6;
+DROP FUNCTION f7;
+DROP FUNCTION fib;
+DROP FUNCTION counter;
+DROP FUNCTION counter2;
+DROP TABLE t1;
