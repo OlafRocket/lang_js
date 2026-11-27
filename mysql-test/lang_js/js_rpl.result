@@ -1,0 +1,101 @@
+include/master-slave.inc
+[connection master]
+#
+# lang_js: routines in JavaScript on a replica
+#
+CREATE FUNCTION f_det(a INT) RETURNS INT
+LANGUAGE JAVASCRIPT DETERMINISTIC NO SQL AS $$ return a * 2; $$;
+CREATE FUNCTION f_nondet() RETURNS VARCHAR(30)
+LANGUAGE JS NO SQL AS $x$ return 'not $$ deterministic'; $x$;
+CREATE FUNCTION f_lines(x INT) RETURNS TEXT LANGUAGE JAVASCRIPT NO SQL AS $$
+  // it's "a comment" \n ;
+  const text = `line 1
+line 2 ${x}`;
+  return text;
+$$;
+CREATE PROCEDURE p1(IN a INT, OUT b INT) LANGUAGE JAVASCRIPT AS $$ b = a + 1; $$;
+CREATE TABLE t1 (a INT, b VARCHAR(30));
+# The definitions arrive on the replica as they are on the primary
+connection slave;
+SELECT name, type, language, is_deterministic, sql_data_access, body
+FROM mysql.proc WHERE db = 'test' ORDER BY name;
+name	type	language	is_deterministic	sql_data_access	body
+f_det	FUNCTION	JAVASCRIPT	YES	NO_SQL	 return a * 2; 
+f_lines	FUNCTION	JAVASCRIPT	NO	NO_SQL	
+  // it's "a comment" \n ;
+  const text = `line 1
+line 2 ${x}`;
+  return text;
+
+f_nondet	FUNCTION	JS	NO	NO_SQL	 return 'not $$ deterministic'; 
+p1	PROCEDURE	JAVASCRIPT	NO	CONTAINS_SQL	 b = a + 1; 
+SHOW CREATE FUNCTION f_nondet;
+Function	sql_mode	Create Function	character_set_client	collation_connection	Database Collation
+f_nondet	STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION	CREATE DEFINER=`root`@`localhost` FUNCTION `f_nondet`() RETURNS varchar(30) CHARSET utf8mb4 COLLATE utf8mb4_uca1400_ai_ci
+    LANGUAGE JS
+    NO SQL
+AS $b1$ return 'not $$ deterministic'; $b1$	latin1	latin1_swedish_ci	utf8mb4_uca1400_ai_ci
+# The replica compiles and runs them
+SELECT f_det(7), f_nondet(), f_lines(3);
+f_det(7)	f_nondet()	f_lines(3)
+14	not $$ deterministic	line 1
+line 2 3
+CALL p1(41, @b);
+SELECT @b;
+@b
+42
+# Statements that call the functions, in each binlog format
+connection master;
+SET binlog_format=STATEMENT;
+INSERT INTO t1 VALUES (f_det(1), 'statement');
+INSERT INTO t1 VALUES (2, f_nondet());
+SET binlog_format=MIXED;
+INSERT INTO t1 VALUES (f_det(3), 'mixed');
+INSERT INTO t1 VALUES (4, f_nondet());
+SET binlog_format=ROW;
+INSERT INTO t1 VALUES (f_det(5), 'row');
+INSERT INTO t1 VALUES (6, f_nondet());
+SET binlog_format=DEFAULT;
+SELECT * FROM t1 ORDER BY a;
+a	b
+2	statement
+2	not $$ deterministic
+4	not $$ deterministic
+6	mixed
+6	not $$ deterministic
+10	row
+connection slave;
+SELECT * FROM t1 ORDER BY a;
+a	b
+2	statement
+2	not $$ deterministic
+4	not $$ deterministic
+6	mixed
+6	not $$ deterministic
+10	row
+include/diff_tables.inc [master:t1, slave:t1]
+# ALTER, CREATE OR REPLACE and DROP
+connection master;
+ALTER FUNCTION f_det COMMENT 'altered';
+CREATE OR REPLACE FUNCTION f_nondet() RETURNS VARCHAR(30)
+LANGUAGE JAVASCRIPT NO SQL AS $$ return 'replaced'; $$;
+DROP FUNCTION f_lines;
+DROP PROCEDURE p1;
+connection slave;
+SELECT name, type, language, body, comment
+FROM mysql.proc WHERE db = 'test' ORDER BY name;
+name	type	language	body	comment
+f_det	FUNCTION	JAVASCRIPT	 return a * 2; 	altered
+f_nondet	FUNCTION	JAVASCRIPT	 return 'replaced'; 	
+SELECT f_nondet();
+f_nondet()
+replaced
+connection master;
+DROP FUNCTION f_det;
+DROP FUNCTION f_nondet;
+DROP TABLE t1;
+connection slave;
+SELECT COUNT(*) FROM mysql.proc WHERE db = 'test';
+COUNT(*)
+0
+include/rpl_end.inc

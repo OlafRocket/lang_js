@@ -42,13 +42,6 @@ CREATE FUNCTION e1(`1a` INT) RETURNS INT LANGUAGE JAVASCRIPT AS $$ return 1; $$;
 CREATE FUNCTION e1(arguments INT) RETURNS INT LANGUAGE JAVASCRIPT AS $$ return 1; $$;
 
 --echo #
---echo # Routine kinds that are not implemented
---echo #
-
---error ER_NOT_SUPPORTED_YET
-CREATE PROCEDURE p1(a INT, OUT r INT) LANGUAGE JAVASCRIPT AS $$ r = a; $$;
-
---echo #
 --echo # Exceptions at the call, with the line of the body
 --echo #
 

@@ -76,7 +76,9 @@ SELECT (SELECT s_deep(-1));
 
 CREATE FUNCTION hungry() RETURNS INT LANGUAGE JAVASCRIPT AS
 $$ const all = []; for (;;) all.push(new Array(1000).fill(all.length)); $$;
---replace_regex /at line [0-9]+/at line N/
+--echo # The engine reports it with or without an error object, depending
+--echo # on the memory that is left
+--replace_regex /InternalError: out of memory at line [0-9]+/out of memory/
 --error ER_UNKNOWN_ERROR
 SELECT hungry();
 --echo # The routine works after it

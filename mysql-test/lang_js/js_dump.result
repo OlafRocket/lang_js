@@ -1,0 +1,161 @@
+#
+# lang_js: routines in JavaScript in a dump
+#
+CREATE FUNCTION f1(a INT) RETURNS INT
+LANGUAGE JAVASCRIPT DETERMINISTIC NO SQL COMMENT 'a test' AS $$ return a * 2; $$;
+CREATE FUNCTION f2() RETURNS TEXT LANGUAGE JS AS $x$ return 'a $$ b ;; c'; $x$;
+CREATE FUNCTION f3(x INT) RETURNS TEXT LANGUAGE JAVASCRIPT AS $$
+  // it's "a comment" \n ;;
+  const text = `line 1
+line 2 ${x}`;
+  return text;
+$$;
+CREATE PROCEDURE p1(IN a INT, OUT b INT) LANGUAGE JAVASCRIPT AS $$ b = a + 1; $$;
+SET sql_mode=ORACLE;
+CREATE FUNCTION o1(a INT) RETURN INT LANGUAGE JAVASCRIPT AS $$ return a + 100; $$;
+SET sql_mode=DEFAULT;
+CREATE TABLE before_dump AS
+SELECT name, type, language, sql_data_access, is_deterministic, param_list,
+returns, body, sql_mode, comment
+FROM mysql.proc WHERE db = 'test';
+SELECT f1(5), f2(), f3(7), o1(6);
+f1(5)	f2()	f3(7)	o1(6)
+10	a $$ b ;; c	line 1
+line 2 7	106
+# The dump
+/*M!999999\- enable the sandbox mode */ 
+SET @saved_sql_mode       = @@sql_mode;
+SET sql_mode              = 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION';
+SET @saved_cs_client      = @@character_set_client;
+SET @saved_cs_results     = @@character_set_results;
+SET @saved_col_connection = @@collation_connection;
+SET character_set_client  = latin1;
+SET character_set_results = latin1;
+SET collation_connection  = latin1_swedish_ci;
+DELIMITER ;;
+CREATE DEFINER=`root`@`localhost` FUNCTION `f1`(a INT) RETURNS int(11)
+    LANGUAGE JAVASCRIPT
+    NO SQL
+    DETERMINISTIC
+    COMMENT 'a test'
+AS $$ return a * 2; $$
+;;
+DELIMITER ;
+SET sql_mode              = @saved_sql_mode;
+SET character_set_client  = @saved_cs_client;
+SET character_set_results = @saved_cs_results;
+SET collation_connection  = @saved_col_connection;
+SET @saved_sql_mode       = @@sql_mode;
+SET sql_mode              = 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION';
+SET @saved_cs_client      = @@character_set_client;
+SET @saved_cs_results     = @@character_set_results;
+SET @saved_col_connection = @@collation_connection;
+SET character_set_client  = latin1;
+SET character_set_results = latin1;
+SET collation_connection  = latin1_swedish_ci;
+DELIMITER ;;
+CREATE DEFINER=`root`@`localhost` FUNCTION `f2`() RETURNS text CHARSET utf8mb4 COLLATE utf8mb4_uca1400_ai_ci
+    LANGUAGE JS
+AS $b1$ return 'a $$ b ;; c'; $b1$
+;;
+DELIMITER ;
+SET sql_mode              = @saved_sql_mode;
+SET character_set_client  = @saved_cs_client;
+SET character_set_results = @saved_cs_results;
+SET collation_connection  = @saved_col_connection;
+SET @saved_sql_mode       = @@sql_mode;
+SET sql_mode              = 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION';
+SET @saved_cs_client      = @@character_set_client;
+SET @saved_cs_results     = @@character_set_results;
+SET @saved_col_connection = @@collation_connection;
+SET character_set_client  = latin1;
+SET character_set_results = latin1;
+SET collation_connection  = latin1_swedish_ci;
+DELIMITER ;;
+CREATE DEFINER=`root`@`localhost` FUNCTION `f3`(x INT) RETURNS text CHARSET utf8mb4 COLLATE utf8mb4_uca1400_ai_ci
+    LANGUAGE JAVASCRIPT
+AS $$
+  // it's "a comment" \n ;;
+  const text = `line 1
+line 2 ${x}`;
+  return text;
+$$
+;;
+DELIMITER ;
+SET sql_mode              = @saved_sql_mode;
+SET character_set_client  = @saved_cs_client;
+SET character_set_results = @saved_cs_results;
+SET collation_connection  = @saved_col_connection;
+SET @saved_sql_mode       = @@sql_mode;
+SET sql_mode              = 'PIPES_AS_CONCAT,ANSI_QUOTES,IGNORE_SPACE,ORACLE,NO_KEY_OPTIONS,NO_TABLE_OPTIONS,NO_FIELD_OPTIONS,NO_AUTO_CREATE_USER,SIMULTANEOUS_ASSIGNMENT';
+SET @saved_cs_client      = @@character_set_client;
+SET @saved_cs_results     = @@character_set_results;
+SET @saved_col_connection = @@collation_connection;
+SET character_set_client  = latin1;
+SET character_set_results = latin1;
+SET collation_connection  = latin1_swedish_ci;
+DELIMITER ;;
+CREATE DEFINER="root"@"localhost" FUNCTION "o1"(a INT) RETURN int(11)
+    LANGUAGE JAVASCRIPT
+AS $$ return a + 100; $$
+;;
+DELIMITER ;
+SET sql_mode              = @saved_sql_mode;
+SET character_set_client  = @saved_cs_client;
+SET character_set_results = @saved_cs_results;
+SET collation_connection  = @saved_col_connection;
+SET @saved_sql_mode       = @@sql_mode;
+SET sql_mode              = 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION';
+SET @saved_cs_client      = @@character_set_client;
+SET @saved_cs_results     = @@character_set_results;
+SET @saved_col_connection = @@collation_connection;
+SET character_set_client  = latin1;
+SET character_set_results = latin1;
+SET collation_connection  = latin1_swedish_ci;
+DELIMITER ;;
+CREATE DEFINER=`root`@`localhost` PROCEDURE `p1`(IN a INT, OUT b INT)
+    LANGUAGE JAVASCRIPT
+AS $$ b = a + 1; $$
+;;
+DELIMITER ;
+SET sql_mode              = @saved_sql_mode;
+SET character_set_client  = @saved_cs_client;
+SET character_set_results = @saved_cs_results;
+SET collation_connection  = @saved_col_connection;
+# Dropped, restored from the dump with the command line client, and
+# compared with the state before
+DROP FUNCTION f1;
+DROP FUNCTION f2;
+DROP FUNCTION f3;
+DROP PROCEDURE p1;
+DROP FUNCTION o1;
+SELECT COUNT(*) FROM mysql.proc WHERE db = 'test';
+COUNT(*)
+0
+SELECT COUNT(*) AS routines FROM mysql.proc WHERE db = 'test';
+routines
+5
+SELECT COUNT(*) AS identical
+FROM mysql.proc p JOIN before_dump b
+ON p.name = b.name AND p.type = b.type AND p.language = b.language
+AND p.sql_data_access = b.sql_data_access
+AND p.is_deterministic = b.is_deterministic
+AND p.param_list = b.param_list AND p.returns = b.returns
+AND p.body = b.body AND p.sql_mode = b.sql_mode AND p.comment = b.comment
+WHERE p.db = 'test';
+identical
+5
+SELECT f1(5), f2(), f3(7), o1(6);
+f1(5)	f2()	f3(7)	o1(6)
+10	a $$ b ;; c	line 1
+line 2 7	106
+CALL p1(1, @b);
+SELECT @b;
+@b
+2
+DROP TABLE before_dump;
+DROP FUNCTION f1;
+DROP FUNCTION f2;
+DROP FUNCTION f3;
+DROP PROCEDURE p1;
+DROP FUNCTION o1;

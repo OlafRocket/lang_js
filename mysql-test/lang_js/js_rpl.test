@@ -1,0 +1,77 @@
+--source include/have_binlog_format_mixed.inc
+--source include/master-slave.inc
+
+--echo #
+--echo # lang_js: routines in JavaScript on a replica
+--echo #
+
+--disable_query_log
+call mtr.add_suppression("Unsafe statement written to the binary log using statement format");
+--enable_query_log
+
+CREATE FUNCTION f_det(a INT) RETURNS INT
+  LANGUAGE JAVASCRIPT DETERMINISTIC NO SQL AS $$ return a * 2; $$;
+CREATE FUNCTION f_nondet() RETURNS VARCHAR(30)
+  LANGUAGE JS NO SQL AS $x$ return 'not $$ deterministic'; $x$;
+CREATE FUNCTION f_lines(x INT) RETURNS TEXT LANGUAGE JAVASCRIPT NO SQL AS $$
+  // it's "a comment" \n ;
+  const text = `line 1
+line 2 ${x}`;
+  return text;
+$$;
+CREATE PROCEDURE p1(IN a INT, OUT b INT) LANGUAGE JAVASCRIPT AS $$ b = a + 1; $$;
+CREATE TABLE t1 (a INT, b VARCHAR(30));
+
+--echo # The definitions arrive on the replica as they are on the primary
+
+--sync_slave_with_master
+SELECT name, type, language, is_deterministic, sql_data_access, body
+FROM mysql.proc WHERE db = 'test' ORDER BY name;
+SHOW CREATE FUNCTION f_nondet;
+--echo # The replica compiles and runs them
+SELECT f_det(7), f_nondet(), f_lines(3);
+CALL p1(41, @b);
+SELECT @b;
+
+--echo # Statements that call the functions, in each binlog format
+
+--connection master
+SET binlog_format=STATEMENT;
+--disable_warnings
+INSERT INTO t1 VALUES (f_det(1), 'statement');
+INSERT INTO t1 VALUES (2, f_nondet());
+--enable_warnings
+SET binlog_format=MIXED;
+INSERT INTO t1 VALUES (f_det(3), 'mixed');
+INSERT INTO t1 VALUES (4, f_nondet());
+SET binlog_format=ROW;
+INSERT INTO t1 VALUES (f_det(5), 'row');
+INSERT INTO t1 VALUES (6, f_nondet());
+SET binlog_format=DEFAULT;
+SELECT * FROM t1 ORDER BY a;
+--sync_slave_with_master
+SELECT * FROM t1 ORDER BY a;
+--let $diff_tables= master:t1, slave:t1
+--source include/diff_tables.inc
+
+--echo # ALTER, CREATE OR REPLACE and DROP
+
+--connection master
+ALTER FUNCTION f_det COMMENT 'altered';
+CREATE OR REPLACE FUNCTION f_nondet() RETURNS VARCHAR(30)
+  LANGUAGE JAVASCRIPT NO SQL AS $$ return 'replaced'; $$;
+DROP FUNCTION f_lines;
+DROP PROCEDURE p1;
+--sync_slave_with_master
+SELECT name, type, language, body, comment
+FROM mysql.proc WHERE db = 'test' ORDER BY name;
+SELECT f_nondet();
+
+--connection master
+DROP FUNCTION f_det;
+DROP FUNCTION f_nondet;
+DROP TABLE t1;
+--sync_slave_with_master
+SELECT COUNT(*) FROM mysql.proc WHERE db = 'test';
+
+--source include/rpl_end.inc

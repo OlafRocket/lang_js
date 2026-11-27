@@ -35,11 +35,6 @@ ERROR 42000: JavaScript: test.e1: parameter name '1a' is not an identifier
 CREATE FUNCTION e1(arguments INT) RETURNS INT LANGUAGE JAVASCRIPT AS $$ return 1; $$;
 ERROR 42000: JavaScript: test.e1: parameter name 'arguments' cannot be used as an identifier
 #
-# Routine kinds that are not implemented
-#
-CREATE PROCEDURE p1(a INT, OUT r INT) LANGUAGE JAVASCRIPT AS $$ r = a; $$;
-ERROR 42000: This version of MariaDB doesn't yet support 'A procedure in JavaScript'
-#
 # Exceptions at the call, with the line of the body
 #
 CREATE FUNCTION e2(what VARCHAR(20)) RETURNS INT LANGUAGE JAVASCRIPT AS $$

@@ -104,6 +104,11 @@ class Language_routine_js: public Language_routine
     type of the string that stores the JSON text.
   */
   std::vector<bool> m_param_json;
+  bool m_is_procedure;
+  /* Procedure, per parameter: the mode */
+  std::vector<sp_variable::enum_mode> m_param_mode;
+  uint m_out_count;
+  Js_value *m_results;           /* Procedure: one per OUT, INOUT parameter */
   LEX_CSTRING m_name;            /* schema.name, for messages */
 
   /* The value of a parameter, in the form of the engine interface */
@@ -238,13 +243,15 @@ class Language_routine_js: public Language_routine
 
 public:
   Language_routine_js():
-    m_routine(NULL), m_param_count(0), m_args(NULL), m_name(null_clex_str)
+    m_routine(NULL), m_param_count(0), m_args(NULL), m_is_procedure(false),
+    m_out_count(0), m_results(NULL), m_name(null_clex_str)
   { }
 
   ~Language_routine_js() override
   {
     delete m_routine;
     delete [] m_args;
+    delete [] m_results;
     my_free(const_cast<char*>(m_name.str));
   }
 
@@ -256,11 +263,7 @@ public:
                "An aggregate function in JavaScript");
       return true;
     }
-    if (!def.returns)
-    {
-      my_error(ER_NOT_SUPPORTED_YET, MYF(0), "A procedure in JavaScript");
-      return true;
-    }
+    m_is_procedure= !def.returns;
 
     /* schema.name */
     size_t name_length= def.db.length + 1 + def.name.length;
@@ -277,9 +280,11 @@ public:
     m_value_buffers= std::vector<String>(m_param_count);
     m_utf8_buffers= std::vector<String>(m_param_count);
     m_param_json= std::vector<bool>(m_param_count);
+    m_param_mode= std::vector<sp_variable::enum_mode>(m_param_count);
+    bool *param_out= (bool*) thd->alloc(sizeof(bool) * (m_param_count + 1));
     const char **param_names=
       (const char**) thd->alloc(sizeof(char*) * (m_param_count + 1));
-    if (!m_args || !param_names)
+    if (!m_args || !param_names || !param_out)
     {
       my_error(ER_OUTOFMEMORY, MYF(0),
                (int) (m_param_count * sizeof(Js_value)));
@@ -294,6 +299,10 @@ public:
                  "A parameter of this type in JavaScript");
         return true;
       }
+      m_param_mode[i]= param->mode;
+      param_out[i]= param->mode != sp_variable::MODE_IN;
+      if (param_out[i])
+        m_out_count++;
       m_param_json[i]= Type_handler_json_common::
                        is_json_type_handler(param->type_handler());
       /* The name of a parameter is in the character set of identifiers */
@@ -320,9 +329,18 @@ public:
     js_def.name= m_name.str;
     js_def.param_names= param_names;
     js_def.param_count= m_param_count;
+    js_def.is_procedure= m_is_procedure;
+    js_def.param_out= param_out;
     js_def.body= body_text;
     js_def.body_length= body_length;
     js_def.memory_limit= (size_t) lang_js_max_memory();
+
+    if (m_is_procedure &&
+        !(m_results= new (std::nothrow) Js_value[m_out_count + 1]))
+    {
+      my_error(ER_OUTOFMEMORY, MYF(0), (int) (m_out_count * sizeof(Js_value)));
+      return true;
+    }
 
     Js_limits limits;
     if (engine_limits(thd, &limits))
@@ -359,6 +377,51 @@ public:
       return true;
     }
     return store(thd, result, call.return_value);
+  }
+
+  bool call_procedure(THD *thd, const Language_call &call) override
+  {
+    DBUG_ASSERT(call.params->argument_count() == m_param_count);
+
+    for (uint i= 0; i < m_param_count; i++)
+    {
+      if (m_param_mode[i] == sp_variable::MODE_OUT)
+      {
+        /* An OUT parameter starts as NULL, whatever the caller passed */
+        m_args[i].kind= Js_value::K_NULL;
+        m_args[i].str= NULL;
+        m_args[i].length= 0;
+        m_args[i].i= 0;
+      }
+      else if (argument(call.params->get_parameter(i)->field, i, &m_args[i]))
+        return true;
+    }
+
+    Js_limits limits;
+    if (engine_limits(thd, &limits))
+      return true;
+
+    Js_error error;
+    if (m_routine->call(m_args, m_results, limits, &error))
+    {
+      report(thd, ER_UNKNOWN_ERROR, error);
+      return true;
+    }
+
+    /*
+      The values go to the fields of the parameters; the server passes
+      them on to the caller. They are stored with the rules of an
+      assignment in a routine, as the result of a function is.
+    */
+    Sp_eval_expr_state state(thd);
+    for (uint i= 0, out= 0; i < m_param_count; i++)
+    {
+      if (m_param_mode[i] == sp_variable::MODE_IN)
+        continue;
+      if (store(thd, m_results[out++], call.params->get_parameter(i)->field))
+        return true;
+    }
+    return false;
   }
 };
 

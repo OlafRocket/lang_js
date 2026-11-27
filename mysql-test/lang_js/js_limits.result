@@ -64,6 +64,8 @@ ERROR HY000: JavaScript: test.deep: RangeError: Maximum call stack size exceeded
 #
 CREATE FUNCTION hungry() RETURNS INT LANGUAGE JAVASCRIPT AS
 $$ const all = []; for (;;) all.push(new Array(1000).fill(all.length)); $$;
+# The engine reports it with or without an error object, depending
+# on the memory that is left
 SELECT hungry();
 ERROR HY000: JavaScript: test.hungry: out of memory
 # The routine works after it

@@ -1,0 +1,77 @@
+#
+# lang_js: routines in JavaScript and the binary log
+#
+call mtr.add_suppression("Unsafe statement written to the binary log using statement format");
+# CREATE is logged as the server prints the routine: with the name of
+# the language as used and with the body in dollar quotes
+RESET MASTER;
+CREATE FUNCTION f_det(a INT) RETURNS INT
+language javascript DETERMINISTIC NO SQL AS 'return a * 2;';
+CREATE FUNCTION f_nondet() RETURNS VARCHAR(30)
+LANGUAGE JS NO SQL AS $x$ return 'not $$ deterministic'; $x$;
+CREATE PROCEDURE p1(a INT, OUT r INT) LANGUAGE JAVASCRIPT AS $$ r = a + 1; $$;
+ALTER FUNCTION f_det COMMENT 'altered';
+include/show_binlog_events.inc
+Log_name	Pos	Event_type	Server_id	End_log_pos	Info
+master-bin.000001	#	Gtid	#	#	GTID #-#-#
+master-bin.000001	#	Query	#	#	use `test`; CREATE DEFINER=`root`@`localhost` FUNCTION `f_det`(a INT) RETURNS int(11)
+    LANGUAGE JAVASCRIPT
+    NO SQL
+    DETERMINISTIC
+AS $$return a * 2;$$
+master-bin.000001	#	Gtid	#	#	GTID #-#-#
+master-bin.000001	#	Query	#	#	use `test`; CREATE DEFINER=`root`@`localhost` FUNCTION `f_nondet`() RETURNS varchar(30) CHARSET utf8mb4 COLLATE utf8mb4_uca1400_ai_ci
+    LANGUAGE JS
+    NO SQL
+AS $b1$ return 'not $$ deterministic'; $b1$
+master-bin.000001	#	Gtid	#	#	GTID #-#-#
+master-bin.000001	#	Query	#	#	use `test`; CREATE DEFINER=`root`@`localhost` PROCEDURE `p1`(a INT, OUT r INT)
+    LANGUAGE JAVASCRIPT
+AS $$ r = a + 1; $$
+master-bin.000001	#	Gtid	#	#	GTID #-#-#
+master-bin.000001	#	Query	#	#	use `test`; ALTER FUNCTION f_det COMMENT 'altered'
+# A function that is not declared DETERMINISTIC makes the calling
+# statement unsafe: binlog_format=MIXED logs it in row format.
+# A statement with a DETERMINISTIC function is logged as a statement
+CREATE TABLE t1 (a INT, b VARCHAR(30));
+RESET MASTER;
+INSERT INTO t1 VALUES (f_det(1), 'deterministic');
+INSERT INTO t1 VALUES (2, f_nondet());
+include/show_binlog_events.inc
+Log_name	Pos	Event_type	Server_id	End_log_pos	Info
+master-bin.000001	#	Gtid	#	#	BEGIN GTID #-#-#
+master-bin.000001	#	Query	#	#	use `test`; INSERT INTO t1 VALUES (f_det(1), 'deterministic')
+master-bin.000001	#	Query	#	#	COMMIT
+master-bin.000001	#	Gtid	#	#	BEGIN GTID #-#-#
+master-bin.000001	#	Annotate_rows	#	#	INSERT INTO t1 VALUES (2, f_nondet())
+master-bin.000001	#	Table_map	#	#	table_id: # (test.t1)
+master-bin.000001	#	Write_rows_v1	#	#	table_id: # flags: STMT_END_F
+master-bin.000001	#	Query	#	#	COMMIT
+# A CALL is not logged: the procedure runs no SQL
+RESET MASTER;
+CALL p1(1, @r);
+INSERT INTO t1 VALUES (@r, 'from a procedure');
+include/show_binlog_events.inc
+Log_name	Pos	Event_type	Server_id	End_log_pos	Info
+master-bin.000001	#	Gtid	#	#	BEGIN GTID #-#-#
+master-bin.000001	#	User var	#	#	@`r`=2
+master-bin.000001	#	Query	#	#	use `test`; INSERT INTO t1 VALUES (@r, 'from a procedure')
+master-bin.000001	#	Query	#	#	COMMIT
+# binlog_format=STATEMENT gives the warning for an unsafe statement
+SET binlog_format=STATEMENT;
+INSERT INTO t1 VALUES (f_det(3), 'deterministic');
+INSERT INTO t1 VALUES (4, f_nondet());
+Warnings:
+Note	1592	Unsafe statement written to the binary log using statement format since BINLOG_FORMAT = STATEMENT. Statement is unsafe because it uses a UDF which may not return the same value on the slave
+SET binlog_format=MIXED;
+SELECT * FROM t1 ORDER BY a, b;
+a	b
+2	deterministic
+2	from a procedure
+2	not $$ deterministic
+4	not $$ deterministic
+6	deterministic
+DROP FUNCTION f_det;
+DROP FUNCTION f_nondet;
+DROP PROCEDURE p1;
+DROP TABLE t1;

@@ -1,0 +1,183 @@
+#
+# lang_js: procedures in JavaScript
+#
+# An OUT or INOUT parameter is assigned by its name. The caller gets
+# what the parameter holds when the body ends
+CREATE PROCEDURE p1(a INT, b INT, OUT r INT) LANGUAGE JAVASCRIPT AS $$ r = a * b; $$;
+SET @r = -1;
+CALL p1(6, 7, @r);
+SELECT @r;
+@r
+42
+CREATE PROCEDURE p2(IN s VARCHAR(20), INOUT n INT, OUT t VARCHAR(50), OUT d DOUBLE)
+LANGUAGE JS AS $$
+    n = n + s.length;
+    t = `${s}:${n}`;
+    d = n / 4;
+$$;
+SET @n = 10;
+CALL p2('abc', @n, @t, @d);
+SELECT @n, @t, @d;
+@n	@t	@d
+13	abc:13	3.25
+CALL p2('abcdef', @n, @t, @d);
+SELECT @n, @t, @d;
+@n	@t	@d
+19	abcdef:19	4.75
+# An OUT parameter starts as null, whatever the caller passes. One
+# that is not assigned gives NULL
+CREATE PROCEDURE p3(OUT a VARCHAR(20), OUT b INT) LANGUAGE JAVASCRIPT AS
+$$ a = String(a) + '/' + String(b); $$;
+SET @a = 'before', @b = 5;
+CALL p3(@a, @b);
+SELECT @a, @b;
+@a	@b
+null/null	NULL
+# The parameters are copied out after a return in the body. What the
+# body returns is not used
+CREATE PROCEDURE p4(n INT, OUT sign VARCHAR(10)) LANGUAGE JAVASCRIPT AS $$
+  if (n < 0) { sign = 'negative'; return; }
+  if (n === 0) { sign = 'zero'; return 99; }
+  sign = 'positive';
+$$;
+CALL p4(-5, @s1);
+CALL p4(0, @s2);
+CALL p4(5, @s3);
+SELECT @s1, @s2, @s3;
+@s1	@s2	@s3
+negative	zero	positive
+# Without parameters, and with IN parameters only
+CREATE PROCEDURE p5() LANGUAGE JAVASCRIPT AS $$ globalThis.calls = (globalThis.calls || 0) + 1; $$;
+CALL p5();
+CALL p5;
+CREATE PROCEDURE p6(a INT) LANGUAGE JAVASCRIPT AS $$ const unused = a; $$;
+CALL p6(1);
+#
+# Types of OUT and INOUT parameters
+#
+CREATE PROCEDURE p7(INOUT big BIGINT UNSIGNED, INOUT dec1 DECIMAL(10,2),
+INOUT bin VARBINARY(10), INOUT day DATE, INOUT j JSON,
+INOUT v VECTOR(2), OUT flag BOOLEAN)
+LANGUAGE JAVASCRIPT AS $$
+    big = BigInt(big) + 1n;
+    dec1 = (Number(dec1) * 2).toFixed(2);
+    bin = bin.reverse();
+    day = day.replace(/-01$/, '-02');
+    j = {...j, added: true};
+    v = v.map(x => x + 1);
+    flag = true;
+$$;
+SET @big = 18446744073709551614, @dec = 1.25, @bin = x'0102FF',
+@day = '2026-03-01', @j = '{"a": 1}', @v = VEC_FromText('[1,2]');
+CALL p7(@big, @dec, @bin, @day, @j, @v, @flag);
+SELECT @big, @dec, HEX(@bin), @day, @j, VEC_ToText(@v), @flag;
+@big	@dec	HEX(@bin)	@day	@j	VEC_ToText(@v)	@flag
+18446744073709551615	2.50	FF0201	2026-03-02	{"a":1,"added":true}	[2,3]	1
+# A value that does not fit the parameter is an error in strict mode
+CREATE PROCEDURE p8(what VARCHAR(10), OUT n TINYINT) LANGUAGE JAVASCRIPT AS
+$$ n = what === 'large' ? 1000 : what === 'text' ? 'abc' : 7; $$;
+SET @n = 0;
+CALL p8('large', @n);
+ERROR 22003: Out of range value for column 'n' at row 0
+CALL p8('text', @n);
+ERROR 22007: Incorrect integer value: 'abc' for column ``.``.`n` at row 0
+SELECT @n;
+@n
+0
+CALL p8('ok', @n);
+SELECT @n;
+@n
+7
+#
+# Called from routines in SQL, with local variables
+#
+CREATE PROCEDURE s1(OUT total INT)
+BEGIN
+DECLARE i INT DEFAULT 1;
+DECLARE x INT DEFAULT 0;
+SET total = 0;
+WHILE i <= 4 DO
+CALL p1(i, 10, x);
+SET total = total + x;
+SET i = i + 1;
+END WHILE;
+END|
+CREATE FUNCTION s2(n INT) RETURNS VARCHAR(10)
+BEGIN
+DECLARE s VARCHAR(10);
+CALL p4(n, s);
+RETURN s;
+END|
+CALL s1(@total);
+SELECT @total;
+@total
+100
+SELECT s2(-1), s2(0), s2(1);
+s2(-1)	s2(0)	s2(1)
+negative	zero	positive
+# A prepared CALL
+PREPARE st FROM 'CALL p1(?, ?, ?)';
+SET @a = 3, @b = 4;
+EXECUTE st USING @a, @b, @r;
+SELECT @r;
+@r
+12
+DEALLOCATE PREPARE st;
+#
+# Errors
+#
+# An exception: the variables of the caller keep their values
+CREATE PROCEDURE p9(INOUT n INT, OUT t VARCHAR(20)) LANGUAGE JAVASCRIPT AS $$
+  n = 100;
+  t = 'assigned';
+  throw new Error('after the assignments');
+$$;
+SET @n = 1, @t = 'before';
+CALL p9(@n, @t);
+ERROR HY000: JavaScript: test.p9: Error: after the assignments at line 4
+SELECT @n, @t;
+@n	@t
+1	before
+CREATE PROCEDURE p10(OUT r INT) LANGUAGE JAVASCRIPT AS $$ r = ; $$;
+ERROR 42000: JavaScript: test.p10: SyntaxError: unexpected token in expression: ';' at line 1
+CREATE PROCEDURE p10(OUT `$lang_js_out` INT) LANGUAGE JAVASCRIPT AS $$ return; $$;
+ERROR 42000: JavaScript: test.p10: parameter name '$lang_js_out' is reserved
+# A loop in a procedure is stopped by the statement timeout
+CREATE PROCEDURE p11() LANGUAGE JAVASCRIPT AS $$ for (;;) ; $$;
+SET STATEMENT max_statement_time = 0.5 FOR CALL p11();
+ERROR 70100: Query was interrupted: execution time limit 0.5 sec exceeded
+#
+# The catalog
+#
+SHOW CREATE PROCEDURE p2;
+Procedure	p2
+sql_mode	STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION
+Create Procedure	CREATE DEFINER=`root`@`localhost` PROCEDURE `p2`(IN s VARCHAR(20), INOUT n INT, OUT t VARCHAR(50), OUT d DOUBLE)
+    LANGUAGE JS
+AS $$
+    n = n + s.length;
+    t = `${s}:${n}`;
+    d = n / 4;
+$$
+character_set_client	latin1
+collation_connection	#
+Database Collation	#
+SELECT ROUTINE_NAME, ROUTINE_TYPE, ROUTINE_BODY, EXTERNAL_LANGUAGE
+FROM INFORMATION_SCHEMA.ROUTINES
+WHERE ROUTINE_SCHEMA = 'test' AND ROUTINE_NAME IN ('p1', 'p2')
+ORDER BY ROUTINE_NAME;
+ROUTINE_NAME	ROUTINE_TYPE	ROUTINE_BODY	EXTERNAL_LANGUAGE
+p1	PROCEDURE	EXTERNAL	JAVASCRIPT
+p2	PROCEDURE	EXTERNAL	JS
+DROP PROCEDURE s1;
+DROP FUNCTION s2;
+DROP PROCEDURE p1;
+DROP PROCEDURE p2;
+DROP PROCEDURE p3;
+DROP PROCEDURE p4;
+DROP PROCEDURE p5;
+DROP PROCEDURE p6;
+DROP PROCEDURE p7;
+DROP PROCEDURE p8;
+DROP PROCEDURE p9;
+DROP PROCEDURE p11;

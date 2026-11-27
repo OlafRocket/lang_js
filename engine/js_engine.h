@@ -111,6 +111,8 @@ struct Js_routine_def
   const char *name;            /* Shown in messages of the engine */
   const char *const *param_names;      /* UTF-8, in declaration order */
   unsigned param_count;
+  bool is_procedure;           /* A procedure, else a function */
+  const bool *param_out;       /* Procedure, per parameter: OUT or INOUT */
   const char *body;            /* UTF-8. A function body */
   size_t body_length;
   size_t memory_limit;         /* Bytes for this routine. 0: no limit */
@@ -126,19 +128,24 @@ public:
   /*
     Run the body.
 
-    @param args    One value per parameter
-    @param result  The value that the body returned
-    @retval false  OK
-    @retval true   Failure, *error is filled
+    @param args     One value per parameter. The value for an OUT
+                    parameter is K_NULL
+    @param results  Function: one value, what the body returned.
+                    Procedure: one value per OUT and INOUT parameter, in
+                    the order of the declaration: what the parameter
+                    holds when the body ends
+    @retval false   OK
+    @retval true    Failure, *error is filled
   */
-  virtual bool call(const Js_value *args, Js_value *result,
+  virtual bool call(const Js_value *args, Js_value *results,
                     const Js_limits &limits, Js_error *error)= 0;
 };
 
 
 /*
   Compile a routine: the body becomes a function whose parameters are
-  param_names. The code is strict mode code.
+  param_names. The code is strict mode code. What the body of a procedure
+  returns is not used.
 
   @return The routine, or NULL after a failure, with *error filled
 */

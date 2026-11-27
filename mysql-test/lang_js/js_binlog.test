@@ -1,0 +1,50 @@
+--source include/not_embedded.inc
+--source include/have_log_bin.inc
+--source include/have_binlog_format_mixed.inc
+
+--echo #
+--echo # lang_js: routines in JavaScript and the binary log
+--echo #
+
+call mtr.add_suppression("Unsafe statement written to the binary log using statement format");
+
+--echo # CREATE is logged as the server prints the routine: with the name of
+--echo # the language as used and with the body in dollar quotes
+
+RESET MASTER;
+CREATE FUNCTION f_det(a INT) RETURNS INT
+  language javascript DETERMINISTIC NO SQL AS 'return a * 2;';
+CREATE FUNCTION f_nondet() RETURNS VARCHAR(30)
+  LANGUAGE JS NO SQL AS $x$ return 'not $$ deterministic'; $x$;
+CREATE PROCEDURE p1(a INT, OUT r INT) LANGUAGE JAVASCRIPT AS $$ r = a + 1; $$;
+ALTER FUNCTION f_det COMMENT 'altered';
+--source include/show_binlog_events.inc
+
+--echo # A function that is not declared DETERMINISTIC makes the calling
+--echo # statement unsafe: binlog_format=MIXED logs it in row format.
+--echo # A statement with a DETERMINISTIC function is logged as a statement
+
+CREATE TABLE t1 (a INT, b VARCHAR(30));
+RESET MASTER;
+INSERT INTO t1 VALUES (f_det(1), 'deterministic');
+INSERT INTO t1 VALUES (2, f_nondet());
+--source include/show_binlog_events.inc
+
+--echo # A CALL is not logged: the procedure runs no SQL
+RESET MASTER;
+CALL p1(1, @r);
+INSERT INTO t1 VALUES (@r, 'from a procedure');
+--source include/show_binlog_events.inc
+
+--echo # binlog_format=STATEMENT gives the warning for an unsafe statement
+
+SET binlog_format=STATEMENT;
+INSERT INTO t1 VALUES (f_det(3), 'deterministic');
+INSERT INTO t1 VALUES (4, f_nondet());
+SET binlog_format=MIXED;
+SELECT * FROM t1 ORDER BY a, b;
+
+DROP FUNCTION f_det;
+DROP FUNCTION f_nondet;
+DROP PROCEDURE p1;
+DROP TABLE t1;

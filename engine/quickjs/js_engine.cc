@@ -46,6 +46,12 @@ const char *js_engine_version()
 }
 
 
+/*
+  The name of the parameter of a procedure that receives the array for
+  the parameters that are copied out.
+*/
+static const char OUT_ARRAY[]= "$lang_js_out";
+
 /* Numbers hold integers exactly up to 2^53 - 1 */
 static const long long MAX_SAFE_INTEGER= 9007199254740991LL;
 
@@ -89,11 +95,13 @@ class Js_routine_quickjs: public Js_routine
   JSValue m_function;
   std::string m_name;
   unsigned m_param_count;
+  bool m_is_procedure;
+  unsigned m_out_count;                /* Parameters that are copied out */
   const Js_limits *m_limits;           /* Of the entry that is running */
   std::vector<JSValue> m_args;
   /* What the result of the last call points into */
-  JSValue m_held_value;
-  const char *m_held_string;
+  std::vector<JSValue> m_held_values;
+  std::vector<const char*> m_held_strings;
 
   static int interrupt_handler(JSContext *, void *opaque)
   {
@@ -117,11 +125,12 @@ class Js_routine_quickjs: public Js_routine
 
   void release_result()
   {
-    if (m_held_string)
-      JS_FreeCString(m_ctx, m_held_string);
-    m_held_string= NULL;
-    JS_FreeValue(m_ctx, m_held_value);
-    m_held_value= JS_UNDEFINED;
+    for (const char *text : m_held_strings)
+      JS_FreeCString(m_ctx, text);
+    m_held_strings.clear();
+    for (JSValue &value : m_held_values)
+      JS_FreeValue(m_ctx, value);
+    m_held_values.clear();
   }
 
   /*
@@ -258,15 +267,16 @@ class Js_routine_quickjs: public Js_routine
   bool string_result(JSValue text, Js_value *result, Js_error *error)
   {
     size_t length;
-    m_held_string= JS_ToCStringLen(m_ctx, &length, text);
+    const char *held= JS_ToCStringLen(m_ctx, &length, text);
     JS_FreeValue(m_ctx, text);
-    if (!m_held_string)
+    if (!held)
     {
       take_exception(error);
       return true;
     }
+    m_held_strings.push_back(held);
     result->kind= Js_value::K_STRING;
-    result->str= m_held_string;
+    result->str= held;
     result->length= length;
     return false;
   }
@@ -326,7 +336,7 @@ class Js_routine_quickjs: public Js_routine
     if (JS_IsArrayBuffer(value))
     {
       bytes= JS_GetArrayBuffer(m_ctx, &length, value);
-      m_held_value= value;
+      m_held_values.push_back(value);
     }
     else if (JS_GetTypedArrayType(value) >= 0)
     {
@@ -337,7 +347,7 @@ class Js_routine_quickjs: public Js_routine
       {
         size_t buffer_length;
         bytes= JS_GetArrayBuffer(m_ctx, &buffer_length, buffer);
-        m_held_value= buffer;
+        m_held_values.push_back(buffer);
       }
     }
     else
@@ -374,8 +384,7 @@ class Js_routine_quickjs: public Js_routine
 public:
   Js_routine_quickjs():
     m_rt(NULL), m_ctx(NULL), m_function(JS_UNDEFINED), m_param_count(0),
-    m_limits(NULL), m_held_value(JS_UNDEFINED),
-    m_held_string(NULL)
+    m_is_procedure(false), m_out_count(0), m_limits(NULL)
   { }
 
   ~Js_routine_quickjs() override
@@ -395,6 +404,7 @@ public:
   {
     m_name= def.name;
     m_param_count= def.param_count;
+    m_is_procedure= def.is_procedure;
 
     if (!(m_rt= JS_NewRuntime()))
     {
@@ -416,7 +426,14 @@ public:
     /*
       The function starts on the first line of the body, so that a line
       number of the engine is a line number of the body.
+
+      A procedure gets one more parameter, an array of the host. The
+      body runs in a try block whose finally part stores the parameters
+      that are copied out in the array: they are stored also after a
+      return in the body. A return in the finally part would do the same
+      but would discard a pending exception.
     */
+    std::string copy_out;
     std::string source= "(function(";
     for (unsigned i= 0; i < def.param_count; i++)
     {
@@ -425,13 +442,36 @@ public:
         leave();
         return true;
       }
+      if (!strcmp(def.param_names[i], OUT_ARRAY))
+      {
+        set_error(error, 0, "parameter name '%s' is reserved", OUT_ARRAY);
+        leave();
+        return true;
+      }
       if (i)
         source+= ",";
       source+= def.param_names[i];
+      if (m_is_procedure && def.param_out[i])
+      {
+        copy_out+= std::string(OUT_ARRAY) + "[" +
+                   std::to_string(m_out_count++) + "]=" +
+                   def.param_names[i] + ";";
+      }
     }
-    source+= "){";
-    source.append(def.body, def.body_length);
-    source+= "\n})";
+    if (m_is_procedure)
+    {
+      source+= def.param_count ? "," : "";
+      source+= OUT_ARRAY;
+      source+= "){try{";
+      source.append(def.body, def.body_length);
+      source+= "\n}finally{" + copy_out + "}})";
+    }
+    else
+    {
+      source+= "){";
+      source.append(def.body, def.body_length);
+      source+= "\n})";
+    }
 
     m_function= JS_Eval(m_ctx, source.c_str(), source.length(),
                         m_name.c_str(),
@@ -452,13 +492,14 @@ public:
     return failed;
   }
 
-  bool call(const Js_value *args, Js_value *result, const Js_limits &limits,
+  bool call(const Js_value *args, Js_value *results, const Js_limits &limits,
             Js_error *error) override
   {
     release_result();
     enter(limits);
 
     bool failed= false;
+    JSValue out_array= JS_UNDEFINED;
     m_args.clear();
     for (unsigned i= 0; i < m_param_count && !failed; i++)
     {
@@ -471,6 +512,18 @@ public:
       else
         m_args.push_back(value);
     }
+    if (!failed && m_is_procedure)
+    {
+      out_array= JS_NewArray(m_ctx);
+      if (JS_IsException(out_array))
+      {
+        out_array= JS_UNDEFINED;
+        take_exception(error);
+        failed= true;
+      }
+      else
+        m_args.push_back(JS_DupValue(m_ctx, out_array));
+    }
 
     if (!failed)
     {
@@ -481,13 +534,30 @@ public:
         take_exception(error);
         failed= true;
       }
+      else if (!m_is_procedure)
+        failed= to_server(value, results, error);
       else
-        failed= to_server(value, result, error);
+      {
+        /* What a procedure returns is not used */
+        JS_FreeValue(m_ctx, value);
+        for (unsigned i= 0; i < m_out_count && !failed; i++)
+        {
+          JSValue out= JS_GetPropertyUint32(m_ctx, out_array, i);
+          if (JS_IsException(out))
+          {
+            take_exception(error);
+            failed= true;
+          }
+          else
+            failed= to_server(out, &results[i], error);
+        }
+      }
     }
 
     for (JSValue &value : m_args)
       JS_FreeValue(m_ctx, value);
     m_args.clear();
+    JS_FreeValue(m_ctx, out_array);
     leave();
     return failed;
   }
